@@ -92,7 +92,7 @@
                     <tr>
                         <td style="background-color: #f8fafc; padding: 24px 30px; text-align: center; border-top: 1px solid #f1f5f9;">
                             <p style="margin: 0 0 6px 0; font-size: 11px; color: #94a3b8; font-weight: 600;">
-                                &copy; {{ date('Y') }} PMCC-UK (Praising & Miracle Community Church, United Kingdom). All rights reserved.
+                                &copy; {{ date('Y') }} PMCC-UK (Plymouth Malayalee Cultural Community, United Kingdom). All rights reserved.
                             </p>
                             <p style="margin: 0; font-size: 11px; color: #94a3b8;">
                                 Protected by UK GDPR & Dual-Factor Cryptographic Authentication &bull; <a href="https://pmccuk.org/privacy" style="color: #3b82f6; text-decoration: none;">Privacy Policy</a>
