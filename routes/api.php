@@ -16,8 +16,8 @@ Route::prefix('v1')->group(function () {
     // System Health & Diagnostics
     Route::get('/health', [MemberApiController::class, 'health']);
 
-    // Auth
-    Route::post('/auth/login', [MemberApiController::class, 'login']);
+    // Auth (rate-limited)
+    Route::post('/auth/login', [MemberApiController::class, 'login'])->middleware('throttle:login');
 
     // Member Endpoints (Authenticated via Bearer Token)
     Route::get('/member/profile', [MemberApiController::class, 'profile']);

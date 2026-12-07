@@ -63,12 +63,23 @@ class MembershipController extends Controller
             }
         }
 
-        // Generate OTP
-        $otp = str_pad(rand(0, 999999), 6, '0', STR_PAD_LEFT);
+        // Rate limit resend cooldown (60 seconds)
+        $lastSent = (int) Session::get('renewal_otp_time', 0);
+        if ($lastSent > 0 && (time() - $lastSent) < 60) {
+            $wait = 60 - (time() - $lastSent);
+            return response()->json([
+                'success' => false,
+                'message' => "Please wait {$wait} seconds before requesting another verification code."
+            ], 429);
+        }
 
-        Session::put('renewal_otp', $otp);
+        // Generate cryptographic OTP and store hashed
+        $otp = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+
+        Session::put('renewal_otp_hash', \Illuminate\Support\Facades\Hash::make($otp));
         Session::put('renewal_membership_no', $membership_no);
         Session::put('renewal_otp_time', time());
+        Session::put('renewal_otp_attempts', 0);
 
         try {
             Mail::to($email)->send(new OtpMail($member->full_name, $otp));
@@ -101,18 +112,27 @@ class MembershipController extends Controller
 
     public function verifyOtp(Request $request)
     {
-        $otp = $request->input('otp');
-        $storedOtp = Session::get('renewal_otp');
+        $otp = trim((string) $request->input('otp'));
+        $storedHash = Session::get('renewal_otp_hash');
         $storedNo = Session::get('renewal_membership_no');
-        $storedTime = Session::get('renewal_otp_time');
+        $storedTime = (int) Session::get('renewal_otp_time', 0);
+        $attempts = (int) Session::get('renewal_otp_attempts', 0);
 
-        if (!$storedOtp || time() - $storedTime > 600) {
-            return response()->json(['success' => false, 'message' => 'OTP expired or not found. Please resend.']);
+        if (!$storedHash || (time() - $storedTime) > 300) {
+            return response()->json(['success' => false, 'message' => 'OTP expired or not found. Please resend.'], 422);
         }
 
-        if ($otp !== $storedOtp) {
-            return response()->json(['success' => false, 'message' => 'Invalid verification code.']);
+        if ($attempts >= 5) {
+            Session::forget(['renewal_otp_hash', 'renewal_otp_time', 'renewal_membership_no']);
+            return response()->json(['success' => false, 'message' => 'Too many failed attempts. Please request a new code.'], 429);
         }
+
+        if (!\Illuminate\Support\Facades\Hash::check($otp, $storedHash)) {
+            Session::put('renewal_otp_attempts', $attempts + 1);
+            return response()->json(['success' => false, 'message' => 'Invalid verification code.'], 422);
+        }
+
+        Session::forget(['renewal_otp_hash', 'renewal_otp_time', 'renewal_otp_attempts']);
 
         // Success - Fetch member data
         $id = strtoupper(trim($storedNo));

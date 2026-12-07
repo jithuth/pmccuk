@@ -27,7 +27,12 @@ class SecurityHeaders
         $response->headers->set('X-XSS-Protection', '1; mode=block');
         
         // Control how much referrer information is passed
-        $response->headers->set('Referrer-Policy', 'no-referrer-when-downgrade');
+        $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+        // Enforce HSTS over HTTPS / production
+        if ($request->secure() || app()->environment('production')) {
+            $response->headers->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+        }
         
         // Restrict where scripts/styles/images can be loaded from
         // Allows self and https: to ensure assets load properly across domain variants (www/non-www)

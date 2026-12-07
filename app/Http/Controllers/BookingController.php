@@ -121,9 +121,22 @@ class BookingController extends Controller
             $phone = $request->input('phone');
         }
         
-        $otp = rand(100000, 999999);
-        Session::put('booking_otp', $otp);
+        // Rate-limited cryptographic OTP generation (60s cooldown)
+        $lastSent = (int) Session::get('booking_otp_time', 0);
+        if ($lastSent > 0 && (time() - $lastSent) < 60) {
+            $wait = 60 - (time() - $lastSent);
+            return response()->json([
+                'success' => false,
+                'message' => "Please wait {$wait} seconds before requesting another verification code."
+            ], 429);
+        }
+
+        $otp = (string) random_int(100000, 999999);
+        Session::put('booking_otp_hash', \Illuminate\Support\Facades\Hash::make($otp));
         Session::put('booking_otp_email', $email);
+        Session::put('booking_otp_time', time());
+        Session::put('booking_otp_attempts', 0);
+        Session::forget('booking_otp_verified');
 
         try {
             Mail::raw("Your PMCC Event Booking verification code is: $otp", function ($message) use ($email) {
@@ -160,21 +173,40 @@ class BookingController extends Controller
 
     public function verifyOTP(Request $request)
     {
-        $otp = $request->otp;
-        if ($otp == Session::get('booking_otp')) {
+        $otp = trim((string) $request->otp);
+        $storedHash = Session::get('booking_otp_hash');
+        $storedTime = (int) Session::get('booking_otp_time', 0);
+        $attempts = (int) Session::get('booking_otp_attempts', 0);
+
+        if (!$storedHash || (time() - $storedTime) > 300) {
+            return response()->json(['success' => false, 'message' => 'OTP expired or not found. Please request a new code.'], 422);
+        }
+
+        if ($attempts >= 5) {
+            Session::forget(['booking_otp_hash', 'booking_otp_time', 'booking_otp_email']);
+            return response()->json(['success' => false, 'message' => 'Too many failed attempts. Please request a new verification code.'], 429);
+        }
+
+        if (\Illuminate\Support\Facades\Hash::check($otp, $storedHash)) {
+            Session::put('booking_otp_verified', true);
+            Session::forget(['booking_otp_attempts']);
             $member_id = Session::get('verifying_member_id');
             if ($member_id) {
                 $member = Member::find($member_id);
-                return response()->json([
-                    'success' => true,
-                    'name' => $member->full_name,
-                    'email' => $member->email,
-                    'phone' => $member->mobile_number
-                ]);
+                if ($member) {
+                    return response()->json([
+                        'success' => true,
+                        'name' => $member->full_name,
+                        'email' => $member->email,
+                        'phone' => $member->mobile_number
+                    ]);
+                }
             }
             return response()->json(['success' => true, 'message' => 'OTP Verified Successfully']);
         }
-        return response()->json(['success' => false, 'message' => 'Invalid OTP code']);
+
+        Session::put('booking_otp_attempts', $attempts + 1);
+        return response()->json(['success' => false, 'message' => 'Invalid OTP code'], 422);
     }
 
     public function process(Request $request)
@@ -204,21 +236,64 @@ class BookingController extends Controller
             return back()->with('error', 'Please upload your Student ID Card or proof of student status.')->withInput();
         }
 
-        // OTP Validation
-        if ($request->otp != Session::get('booking_otp') || $request->email != Session::get('booking_otp_email')) {
+        // OTP Validation (hashed, 5-min expiry, attempt-limited)
+        $storedHash = Session::get('booking_otp_hash');
+        $storedEmail = Session::get('booking_otp_email');
+        $storedTime = (int) Session::get('booking_otp_time', 0);
+        $attempts = (int) Session::get('booking_otp_attempts', 0);
+
+        if (!$storedHash || (time() - $storedTime) > 300 || $attempts >= 5) {
+            return back()->with('error', 'Verification code expired or locked. Please request a new OTP.')->withInput();
+        }
+
+        $otpMatch = \Illuminate\Support\Facades\Hash::check(trim((string) $request->otp), $storedHash);
+        if (!$otpMatch || strcasecmp((string) $request->email, (string) $storedEmail) !== 0) {
+            Session::put('booking_otp_attempts', $attempts + 1);
             return back()->with('error', 'Invalid or expired OTP code.')->withInput();
         }
 
-        // Clear OTP
-        Session::forget(['booking_otp', 'booking_otp_email']);
+        // Clear OTP after single use
+        Session::forget(['booking_otp_hash', 'booking_otp_email', 'booking_otp_time', 'booking_otp_attempts', 'booking_otp_verified']);
 
-        // Handle Student Document Upload
+        // Handle Student Document Upload (Private Storage - SEC-011)
         $studentDocPath = null;
         if ($request->hasFile('student_doc')) {
-            $studentDocPath = $request->file('student_doc')->store('event_student_docs', 'public');
+            $studentDocPath = $request->file('student_doc')->store('event_student_docs', 'local');
         }
 
-        $event = Event::findOrFail($request->event_id);
+        $event = Event::with(['rubric.items', 'prices'])->findOrFail($request->event_id);
+
+        // Verify member status strictly on the server for member pricing
+        $isVerifiedMember = false;
+        if ($request->is_member == '1' && !empty($request->membership_no)) {
+            $memNo = strtoupper(trim((string) $request->membership_no));
+            if (!str_starts_with($memNo, 'PMCC-')) {
+                $memNo = 'PMCC-' . $memNo;
+            }
+            $verifiedMember = Member::where('membership_id_assigned', $memNo)
+                ->whereIn('status', ['active', 'approved'])
+                ->first();
+            if ($verifiedMember && (int) Session::get('verifying_member_id') === (int) $verifiedMember->id) {
+                $isVerifiedMember = true;
+            }
+        }
+
+        // Build authoritative server-side price map (SEC-006: never trust client-submitted prices)
+        $serverPriceMap = [];
+        if ($event->rubric && $event->rubric->items->count() > 0) {
+            foreach ($event->rubric->items as $rItem) {
+                $serverPriceMap[(int) $rItem->category_id] = $isVerifiedMember
+                    ? floatval($rItem->member_price)
+                    : floatval($rItem->guest_price);
+            }
+        } elseif ($event->prices->count() > 0) {
+            foreach ($event->prices as $ePrice) {
+                $serverPriceMap[(int) $ePrice->category_id] = $isVerifiedMember
+                    ? floatval($ePrice->member_price)
+                    : floatval($ePrice->guest_price);
+            }
+        }
+
         $total_amount = 0;
         $breakdown = [];
         $adults = 0;
@@ -229,8 +304,11 @@ class BookingController extends Controller
         foreach ($request->counts as $cat_id => $count) {
             $count = intval($count);
             if ($count > 0) {
+                if (!array_key_exists((int) $cat_id, $serverPriceMap)) {
+                    return back()->with('error', 'Invalid ticket category selected for this event.')->withInput();
+                }
                 $cat_title = \App\Models\FareCategory::find($cat_id)?->name ?? 'Item';
-                $price = floatval($request->prices[$cat_id] ?? 0);
+                $price = $serverPriceMap[(int) $cat_id];
 
                 $total_amount += ($count * $price);
                 

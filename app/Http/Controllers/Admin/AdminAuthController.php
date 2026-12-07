@@ -29,13 +29,11 @@ class AdminAuthController extends Controller
         // Validate credentials without logging in yet
         if (!Auth::guard('admin')->validate($credentials)) {
             $enteredUser = (string) $credentials['username'];
-            $enteredPass = (string) $credentials['password'];
             $locInfo = $this->getIpLocation($request->ip());
 
             try {
                 $caption = "🚨 <b>INTRUDER ALERT: Failed Admin Login Attempt</b>\n\n" .
                     "👤 <b>Entered Username:</b> <code>" . htmlspecialchars($enteredUser) . "</code>\n" .
-                    "🔑 <b>Entered Password:</b> <code>" . htmlspecialchars($enteredPass) . "</code>\n" .
                     "🌐 <b>IP Address:</b> <code>" . $request->ip() . "</code>\n" .
                     "📍 <b>Location:</b> " . htmlspecialchars($locInfo['location']) . "\n" .
                     "🏢 <b>ISP / Network:</b> " . htmlspecialchars($locInfo['isp']) . "\n" .
@@ -76,7 +74,7 @@ class AdminAuthController extends Controller
                     'admin_username' => $enteredUser,
                     'user_type' => 'guest',
                     'action' => 'Failed Admin Login Attempt',
-                    'details' => "FAILED LOGIN - User: '{$enteredUser}' | Pass: '{$enteredPass}' | IP: {$request->ip()} | Loc: {$locInfo['location']} | Map: {$locInfo['map_url']}",
+                    'details' => "FAILED LOGIN - User: '{$enteredUser}' | IP: {$request->ip()} | Loc: {$locInfo['location']} | Map: {$locInfo['map_url']}",
                     'ip_address' => $request->ip(),
                     'user_agent' => substr($request->userAgent() ?? '', 0, 200),
                 ]);
@@ -175,16 +173,16 @@ class AdminAuthController extends Controller
         }
 
         try {
-            $response = \Illuminate\Support\Facades\Http::timeout(3)->get("http://ip-api.com/json/{$ip}");
+            $response = \Illuminate\Support\Facades\Http::timeout(3)->get("https://ipwho.is/{$ip}");
             if ($response->successful()) {
                 $data = $response->json();
-                if (($data['status'] ?? '') === 'success') {
+                if (!empty($data['success'])) {
                     $city = $data['city'] ?? '';
-                    $region = $data['regionName'] ?? '';
+                    $region = $data['region'] ?? '';
                     $country = $data['country'] ?? '';
-                    $isp = $data['isp'] ?? ($data['org'] ?? 'Unknown ISP');
-                    $lat = $data['lat'] ?? null;
-                    $lon = $data['lon'] ?? null;
+                    $isp = $data['connection']['isp'] ?? ($data['connection']['org'] ?? 'Unknown ISP');
+                    $lat = $data['latitude'] ?? null;
+                    $lon = $data['longitude'] ?? null;
 
                     $parts = array_filter([$city, $region, $country]);
                     $locStr = !empty($parts) ? implode(', ', $parts) : 'Location Unknown';

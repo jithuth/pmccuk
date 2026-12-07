@@ -218,7 +218,7 @@
                                             <small
                                                 class="badge bg-secondary rounded-pill px-2">{{ $booking->membership_no }}</small>
                                             @if($booking->student_doc_path)
-                                                <br><a href="{{ asset('storage/' . $booking->student_doc_path) }}" target="_blank" class="badge bg-info text-decoration-none mt-1 shadow-sm"><i class="fas fa-id-card me-1"></i> View Student ID</a>
+                                                <br><a href="{{ route('admin.events.bookings.student-doc', $booking->id) }}" target="_blank" class="badge bg-info text-decoration-none mt-1 shadow-sm"><i class="fas fa-id-card me-1"></i> View Student ID</a>
                                             @endif
                                         </td>
                                         <td>
@@ -269,23 +269,31 @@
                                         <td class="text-end pe-3">
                                             <div class="btn-group">
                                                 @if($booking->booking_status == 'pending')
-                                                    <a href="{{ route('admin.events.bookings.status', [$booking->id, 'approved']) }}"
-                                                        class="btn btn-xs btn-success me-1" title="Approve & Send Ticket">
-                                                        <i class="fas fa-check"></i>
-                                                    </a>
-                                                    <a href="{{ route('admin.events.bookings.status', [$booking->id, 'rejected']) }}"
-                                                        class="btn btn-xs btn-danger me-1" title="Reject">
-                                                        <i class="fas fa-times"></i>
-                                                    </a>
+                                                    <form action="{{ route('admin.events.bookings.status', [$booking->id, 'approved']) }}" method="POST" class="d-inline">
+                                                        @csrf
+                                                        <button type="submit" class="btn btn-xs btn-success me-1" title="Approve & Send Ticket">
+                                                            <i class="fas fa-check"></i>
+                                                        </button>
+                                                    </form>
+                                                    <form action="{{ route('admin.events.bookings.status', [$booking->id, 'rejected']) }}" method="POST" class="d-inline">
+                                                        @csrf
+                                                        <button type="submit" class="btn btn-xs btn-danger me-1" title="Reject">
+                                                            <i class="fas fa-times"></i>
+                                                        </button>
+                                                    </form>
                                                 @elseif($booking->booking_status == 'approved')
-                                                    <a href="{{ route('admin.events.bookings.resend', $booking->id) }}"
-                                                        class="btn btn-xs btn-info me-1" title="Resend Ticket Email">
-                                                        <i class="fas fa-envelope"></i>
-                                                    </a>
-                                                    <a href="{{ route('admin.events.bookings.resend', $booking->id) }}"
-                                                        class="btn btn-xs me-1" style="background-color: #25d366; color: #fff; border: none;" title="Beam Ticket via WhatsApp">
-                                                        <i class="fab fa-whatsapp"></i>
-                                                    </a>
+                                                    <form action="{{ route('admin.events.bookings.resend', $booking->id) }}" method="POST" class="d-inline">
+                                                        @csrf
+                                                        <button type="submit" class="btn btn-xs btn-info me-1" title="Resend Ticket Email">
+                                                            <i class="fas fa-envelope"></i>
+                                                        </button>
+                                                    </form>
+                                                    <form action="{{ route('admin.events.bookings.resend', $booking->id) }}" method="POST" class="d-inline">
+                                                        @csrf
+                                                        <button type="submit" class="btn btn-xs me-1" style="background-color: #25d366; color: #fff; border: none;" title="Beam Ticket via WhatsApp">
+                                                            <i class="fab fa-whatsapp"></i>
+                                                        </button>
+                                                    </form>
                                                 @endif
 
                                                 <a href="{{ route('admin.events.bookings.edit', $booking->id) }}"

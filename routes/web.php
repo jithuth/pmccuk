@@ -21,45 +21,70 @@ use App\Http\Controllers\Admin\PrivacyOfficerController;
 use App\Http\Controllers\Member\MemberSecurityController;
 use App\Http\Controllers\Admin\SecurityCenterController;
 
-// 🚨 SYSTEM-LEVEL ASSET FAILSAFE (MUST BE TOP)
-Route::get('/img', function () {
-    $p = request('p');
-    if (!$p)
-        return "Missing 'p' parameter.";
+// 🛡️ STRICT PUBLIC MEDIA RESOLVER (Canonical path containment inside storage/app/public)
+$resolvePublicMediaFile = function (?string $rawPath): ?string {
+    if ($rawPath === null || $rawPath === '') {
+        return null;
+    }
 
-    // 🛡️ Clean up path from double-prefixes
-    $p = str_replace(['img?p=', 'storage/', '/storage/', 'uploads/'], '', $p);
-    $p = ltrim($p, '/');
+    // Reject null bytes, backslashes, and any parent-directory traversal
+    if (str_contains($rawPath, "\0") || str_contains($rawPath, '\\') || str_contains($rawPath, '..')) {
+        return null;
+    }
 
-    $f = storage_path('app/public/' . $p);
-    if (!file_exists($f))
-        $f = storage_path('app/public/cms/' . $p);
-    if (!file_exists($f))
-        $f = storage_path('app/public/photos/' . $p);
-    if (!file_exists($f))
-        $f = storage_path('app/public/uploads/' . $p);
+    $clean = str_replace(['img?p=', 'storage/', '/storage/', 'uploads/', 'media/', 'cdn/'], '', $rawPath);
+    $clean = ltrim($clean, '/');
+    if ($clean === '' || str_contains($clean, '..')) {
+        return null;
+    }
 
-    if (!file_exists($f) || is_dir($f))
-        return "File not found at: $f";
-    return response()->file($f);
+    // Block sensitive subdirectories even if stored under app/public
+    $firstSegment = strtolower(explode('/', $clean)[0] ?? '');
+    if (in_array($firstSegment, ['event_student_docs', 'sar_exports', 'backups', 'private'], true)) {
+        return null;
+    }
+
+    $publicBase = realpath(storage_path('app/public'));
+    if (!$publicBase) {
+        return null;
+    }
+
+    $candidates = [
+        $publicBase . DIRECTORY_SEPARATOR . $clean,
+        $publicBase . DIRECTORY_SEPARATOR . 'cms' . DIRECTORY_SEPARATOR . $clean,
+        $publicBase . DIRECTORY_SEPARATOR . 'photos' . DIRECTORY_SEPARATOR . $clean,
+        $publicBase . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . $clean,
+    ];
+
+    foreach ($candidates as $candidate) {
+        $real = realpath($candidate);
+        if ($real !== false && is_file($real) && str_starts_with($real, $publicBase . DIRECTORY_SEPARATOR)) {
+            return $real;
+        }
+    }
+
+    return null;
+};
+
+// 🚨 SYSTEM-LEVEL ASSET FAILSAFE (Strictly contained within storage/app/public)
+Route::get('/img', function () use ($resolvePublicMediaFile) {
+    $file = $resolvePublicMediaFile(request('p'));
+    if (!$file) {
+        abort(404);
+    }
+    return response()->file($file);
 });
 
-// 🟢 TOP PRIORITY: UNIVERSAL ASSET INTERCEPTOR (Bypassing server blocks)
-Route::any('{any_prefix?}/{media_type}/{path}', function ($prefix, $type, $path) {
-    if (!in_array($type, ['media', 'storage', 'uploads', 'cdn']))
-        return abort(404);
-    $searchPaths = [
-        storage_path('app/public/' . $path),
-        storage_path('app/public/cms/' . $path),
-        storage_path('app/public/uploads/' . $path),
-        storage_path('app/public/photos/' . $path),
-        storage_path($path),
-    ];
-    foreach ($searchPaths as $fullPath) {
-        if (file_exists($fullPath) && !is_dir($fullPath))
-            return response()->file($fullPath);
+// 🟢 UNIVERSAL PUBLIC MEDIA INTERCEPTOR (Strictly contained within storage/app/public)
+Route::get('{any_prefix?}/{media_type}/{path}', function ($prefix, $type, $path) use ($resolvePublicMediaFile) {
+    if (!in_array($type, ['media', 'storage', 'uploads', 'cdn'], true)) {
+        abort(404);
     }
-    return abort(404);
+    $file = $resolvePublicMediaFile($path);
+    if (!$file) {
+        abort(404);
+    }
+    return response()->file($file);
 })->where('any_prefix', 'public|.*')->where('media_type', 'media|storage|uploads|cdn')->where('path', '.*');
 
 Route::get('/', [HomeController::class, 'index'])->name('home');
@@ -146,47 +171,8 @@ Route::get('/fix-storage', function () {
 });
 
 Route::get('/fix-ids', function () {
-    try {
-        $count = 0;
-        $fields = [
-            'membership_id_assigned',
-            'full_name',
-            'email',
-            'mobile_number',
-            'spouse_name',
-            'spouse_mobile',
-            'post_code',
-            'house_details',
-            'transaction_ref',
-            'bank_account_holder',
-            'dob',
-            'spouse_dob',
-            'photo',
-            'family_photo'
-        ];
-
-        $members = \App\Models\Member::all();
-        foreach ($members as $m) {
-            $update = [];
-            foreach ($fields as $field) {
-                $raw = $m->getRawOriginal($field);
-                if (str_starts_with($raw, 'eyJ')) {
-                    try {
-                        $update[$field] = \Illuminate\Support\Facades\Crypt::decryptString($raw);
-                    } catch (\Exception $e) {
-                    }
-                }
-            }
-
-            if (!empty($update)) {
-                \Illuminate\Support\Facades\DB::table('members')->where('id', $m->id)->update($update);
-                $count++;
-            }
-        }
-        return "SUCCESS: Cleaned up $count membership profiles! <a href='/admin/members'>Go Home</a>";
-    } catch (\Exception $e) {
-        return "ERROR: " . $e->getMessage();
-    }
+    // SEC-014: Disabled — downgrading encrypted member PII to plaintext is prohibited.
+    abort(403, 'Disabled for data protection compliance.');
 });
 
 Route::get('/clear-everything', function () {
@@ -311,26 +297,8 @@ Route::post('/api/membership/send-otp', [MembershipController::class, 'sendOtp']
 Route::post('/api/membership/verify-otp', [MembershipController::class, 'verifyOtp']);
 Route::post('/membership/submit', [MembershipController::class, 'submit'])->name('membership.submit')->middleware(\App\Http\Middleware\CheckHoneypot::class);
 
-// Telegram Smart Webhook Routes
+// Telegram Smart Webhook Route (Secret-token & chat/user allowlist protected in controller)
 Route::post('/telegram/webhook', [\App\Http\Controllers\TelegramWebhookController::class, 'handle'])->name('telegram.webhook');
-Route::get('/telegram/set-webhook', function () {
-    $token = \App\Services\TelegramService::getToken();
-    if (!$token) {
-        return response()->json(['status' => 'error', 'message' => 'Telegram bot token is not configured in settings.'], 400);
-    }
-    $webhookUrl = url('/telegram/webhook');
-    if (str_starts_with($webhookUrl, 'http://')) {
-        $webhookUrl = str_replace('http://', 'https://', $webhookUrl);
-    }
-    $response = \Illuminate\Support\Facades\Http::post("https://api.telegram.org/bot{$token}/setWebhook", [
-        'url' => $webhookUrl
-    ]);
-    return response()->json([
-        'status' => $response->successful() ? 'success' : 'failed',
-        'webhook_url' => $webhookUrl,
-        'telegram_response' => $response->json()
-    ]);
-})->name('telegram.set-webhook');
 
 Route::get('/events', [EventController::class, 'index'])->name('events');
 Route::get('/events/{id}', [EventController::class, 'show'])->name('events.show');
@@ -403,7 +371,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
     Route::get('/2fa/challenge', [\App\Http\Controllers\Admin\TwoFactorController::class, 'showChallenge'])->name('2fa.challenge');
     Route::post('/2fa/challenge', [\App\Http\Controllers\Admin\TwoFactorController::class, 'verifyChallenge'])->name('2fa.verify');
 
-    Route::middleware('auth:admin')->group(function () {
+    Route::middleware(['auth:admin', 'admin.mfa', 'mfa.check:admin'])->group(function () {
         Route::middleware('admin.role:admin,superadmin')->group(function () {
             // ── 2FA Setup & Management ──
             Route::get('/2fa/setup', [\App\Http\Controllers\Admin\TwoFactorController::class, 'showSetup'])->name('2fa.setup');
@@ -483,8 +451,9 @@ Route::prefix('admin')->name('admin.')->group(function () {
                 Route::get('/bookings/export', [EventBookingController::class, 'exportPdf'])->name('bookings.export');
                 Route::get('/bookings/export-csv', [EventBookingController::class, 'exportCsv'])->name('bookings.export_csv');
                 Route::get('/bookings/stats', [EventBookingController::class, 'stats'])->name('bookings.stats');
-                Route::get('/bookings/{id}/status/{status}', [EventBookingController::class, 'updateStatus'])->name('bookings.status');
-                Route::get('/bookings/{id}/resend', [EventBookingController::class, 'resendTicket'])->name('bookings.resend');
+                Route::post('/bookings/{id}/status/{status}', [EventBookingController::class, 'updateStatus'])->name('bookings.status');
+                Route::post('/bookings/{id}/resend', [EventBookingController::class, 'resendTicket'])->name('bookings.resend');
+                Route::get('/bookings/{id}/student-doc', [EventBookingController::class, 'downloadStudentDoc'])->name('bookings.student-doc');
                 Route::get('/bookings/{id}/edit', [EventBookingController::class, 'edit'])->name('bookings.edit');
                 Route::post('/bookings/{id}/update', [EventBookingController::class, 'update'])->name('bookings.update');
                 Route::delete('/bookings/{id}', [EventBookingController::class, 'destroy'])->name('bookings.delete');
@@ -546,8 +515,34 @@ Route::prefix('admin')->name('admin.')->group(function () {
                 Route::post('/db-logs/clear', [DashboardController::class, 'clearSystemLogs'])->name('db-logs.clear');
                 Route::post('/db-logs/whatsapp-clear', [DashboardController::class, 'clearWhatsAppLogs'])->name('db-logs.whatsapp-clear');
                 Route::get('/ip-tool', [DashboardController::class, 'ipTool'])->name('ip-tool');
-                Route::get('/terminal', [DashboardController::class, 'terminal'])->name('terminal');
-                Route::post('/terminal/run', [DashboardController::class, 'runTerminalCommand'])->name('terminal.run');
+                // SEC-014: Web-based Artisan/Composer terminal disabled in production; use SSH/CLI.
+                Route::any('/terminal/{any?}', function () {
+                    if (!app()->environment('local')) {
+                        abort(403, 'Web terminal is disabled for security. Use SSH/CLI.');
+                    }
+                    abort(404);
+                })->where('any', '.*');
+                Route::post('/telegram/set-webhook', function () {
+                    $token = \App\Services\TelegramService::getToken();
+                    if (!$token) {
+                        return response()->json(['status' => 'error', 'message' => 'Telegram bot token is not configured in settings.'], 400);
+                    }
+                    $webhookUrl = url('/telegram/webhook');
+                    if (str_starts_with($webhookUrl, 'http://')) {
+                        $webhookUrl = str_replace('http://', 'https://', $webhookUrl);
+                    }
+                    $secretToken = \App\Services\TelegramService::getWebhookSecret();
+                    $response = \Illuminate\Support\Facades\Http::post("https://api.telegram.org/bot{$token}/setWebhook", [
+                        'url' => $webhookUrl,
+                        'secret_token' => $secretToken,
+                    ]);
+                    \App\Services\TelegramService::setBotCommands();
+                    return response()->json([
+                        'status' => $response->successful() ? 'success' : 'failed',
+                        'webhook_url' => $webhookUrl,
+                        'telegram_response' => $response->json()
+                    ]);
+                })->middleware(['admin.role:superadmin', 'admin.mfa'])->name('telegram.set-webhook');
             });
 
             Route::get('/email-settings', [DashboardController::class, 'emailSettings'])->name('email-settings');
@@ -650,14 +645,11 @@ Route::get('/event/verify-member', [BookingController::class, 'verifyMember'])->
 Route::post('/event/send-otp', [BookingController::class, 'sendOTP'])->name('event.send-otp');
 Route::post('/event/verify-otp', [BookingController::class, 'verifyOTP'])->name('event.verify-otp');
 
-// Legacy Image Fallback (Supports old /uploads/ paths)
-Route::get('/uploads/{path}', function ($path) {
-    if (file_exists(storage_path('app/public/' . $path))) {
-        return response()->file(storage_path('app/public/' . $path));
-    }
-    // Deep search in photos folder
-    if (file_exists(storage_path('app/public/photos/' . $path))) {
-        return response()->file(storage_path('app/public/photos/' . $path));
+// Legacy Image Fallback (Strictly contained within storage/app/public)
+Route::get('/uploads/{path}', function ($path) use ($resolvePublicMediaFile) {
+    $file = $resolvePublicMediaFile($path);
+    if ($file) {
+        return response()->file($file);
     }
     abort(404);
 })->where('path', '.*');

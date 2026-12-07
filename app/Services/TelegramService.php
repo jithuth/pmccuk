@@ -305,6 +305,78 @@ class TelegramService
     }
 
     /**
+     * Get the configured Telegram Webhook Secret Token.
+     * Auto-provisions and persists a cryptographic secret if not yet set.
+     */
+    public static function getWebhookSecret(): string
+    {
+        try {
+            $setting = Setting::where('setting_key', 'telegram_webhook_secret')->first();
+            if ($setting && !empty(trim((string) $setting->setting_value))) {
+                return trim((string) $setting->setting_value);
+            }
+        } catch (\Exception $e) {}
+
+        $envSecret = config('services.telegram.webhook_secret') ?: env('TELEGRAM_WEBHOOK_SECRET');
+        if (!empty($envSecret)) {
+            return trim((string) $envSecret);
+        }
+
+        // Generate a strong random secret and persist it in settings
+        $generated = bin2hex(random_bytes(32));
+        try {
+            Setting::updateOrCreate(
+                ['setting_key' => 'telegram_webhook_secret'],
+                ['setting_value' => $generated]
+            );
+        } catch (\Exception $e) {}
+
+        return $generated;
+    }
+
+    /**
+     * Get optional allowlist of Telegram User IDs permitted to issue admin bot commands.
+     */
+    public static function getAllowedUserIds(): array
+    {
+        try {
+            $setting = Setting::where('setting_key', 'telegram_allowed_user_ids')->first();
+            if ($setting && !empty(trim((string) $setting->setting_value))) {
+                $ids = preg_split('/[\s,;]+/', trim((string) $setting->setting_value));
+                return array_values(array_filter(array_map('trim', $ids)));
+            }
+        } catch (\Exception $e) {}
+
+        $envUsers = config('services.telegram.allowed_user_ids') ?: env('TELEGRAM_ALLOWED_USER_IDS');
+        if (!empty($envUsers)) {
+            $ids = preg_split('/[\s,;]+/', trim((string) $envUsers));
+            return array_values(array_filter(array_map('trim', $ids)));
+        }
+
+        return [];
+    }
+
+    /**
+     * Verify that an incoming Telegram webhook chatId and sender userId are authorized.
+     */
+    public static function isAuthorizedWebhookActor(?string $chatId, ?string $fromId): bool
+    {
+        $allowedChats = self::getChatIds();
+        if (empty($allowedChats) || empty($chatId) || !in_array((string) $chatId, $allowedChats, true)) {
+            return false;
+        }
+
+        $allowedUsers = self::getAllowedUserIds();
+        if (!empty($allowedUsers)) {
+            if (empty($fromId) || !in_array((string) $fromId, $allowedUsers, true)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Register slash command autocompletion menu with Telegram API.
      */
     public static function setBotCommands(): bool
@@ -320,9 +392,7 @@ class TelegramService
             ['command' => 'logs', 'description' => 'View Recent Activity Logs (10 Records)'],
             ['command' => 'stats', 'description' => 'Live Dashboard & Revenue Summary'],
             ['command' => 'security', 'description' => 'Web Application Firewall & Security Report'],
-            ['command' => 'passcode', 'description' => 'Generate Emergency 2FA Code'],
             ['command' => 'server', 'description' => 'View Server Disk, RAM & System Health'],
-            ['command' => 'backup', 'description' => 'Download Full SQL Database Backup'],
             ['command' => 'income', 'description' => 'Quick-Log Income (/income amount description)'],
             ['command' => 'expense', 'description' => 'Quick-Log Expense (/expense amount description)'],
         ];

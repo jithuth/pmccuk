@@ -55,7 +55,7 @@
                         <div>
                             <i class="fas fa-id-card me-2"></i><strong>Student Proof Document Attached</strong>
                         </div>
-                        <a href="{{ asset('storage/' . $booking->student_doc_path) }}" target="_blank" class="btn btn-sm btn-dark"><i class="fas fa-external-link-alt me-1"></i> View Document</a>
+                        <a href="{{ route('admin.events.bookings.student-doc', $booking->id) }}" target="_blank" class="btn btn-sm btn-dark"><i class="fas fa-external-link-alt me-1"></i> View Document</a>
                     </div>
                     @endif
 

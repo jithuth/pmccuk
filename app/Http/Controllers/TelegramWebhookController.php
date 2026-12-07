@@ -24,16 +24,48 @@ class TelegramWebhookController extends Controller
      */
     public function handle(Request $request)
     {
+        // 1. Verify Telegram's secret token header on every request
+        $expectedSecret = TelegramService::getWebhookSecret();
+        $providedSecret = (string) $request->header('X-Telegram-Bot-Api-Secret-Token', '');
+        if ($expectedSecret === '' || $providedSecret === '' || !hash_equals($expectedSecret, $providedSecret)) {
+            Log::warning('Rejected Telegram webhook request with invalid or missing secret token.', [
+                'ip' => $request->ip(),
+            ]);
+            return response()->json(['status' => 'unauthorized'], 403);
+        }
+
         $update = $request->all();
 
-        // 1. Handle Inline Keyboard Button Click (Callback Query)
+        // 2. Handle Inline Keyboard Button Click (Callback Query)
         if (isset($update['callback_query'])) {
+            $cbChatId = (string) ($update['callback_query']['message']['chat']['id'] ?? '');
+            $cbFromId = (string) ($update['callback_query']['from']['id'] ?? '');
+            if (!TelegramService::isAuthorizedWebhookActor($cbChatId, $cbFromId)) {
+                Log::warning('Rejected Telegram callback query from unauthorized chat/user.', [
+                    'chat_id' => $cbChatId,
+                    'from_id' => $cbFromId,
+                    'ip' => $request->ip(),
+                ]);
+                return response()->json(['status' => 'forbidden'], 403);
+            }
+
             $this->handleCallbackQuery($update['callback_query']);
             return response()->json(['status' => 'ok']);
         }
 
-        // 2. Handle Text Message Commands and State Inputs
+        // 3. Handle Text Message Commands and State Inputs
         if (isset($update['message']['text'])) {
+            $msgChatId = (string) ($update['message']['chat']['id'] ?? '');
+            $msgFromId = (string) ($update['message']['from']['id'] ?? '');
+            if (!TelegramService::isAuthorizedWebhookActor($msgChatId, $msgFromId)) {
+                Log::warning('Rejected Telegram message from unauthorized chat/user.', [
+                    'chat_id' => $msgChatId,
+                    'from_id' => $msgFromId,
+                    'ip' => $request->ip(),
+                ]);
+                return response()->json(['status' => 'forbidden'], 403);
+            }
+
             $this->handleTextMessage($update['message']);
             return response()->json(['status' => 'ok']);
         }
@@ -152,22 +184,10 @@ class TelegramWebhookController extends Controller
                 $this->sendSecurityReport($chatId);
                 break;
 
-            case 'passcode':
-            case 'security_passcode':
-                TelegramService::answerCallbackQuery($callbackId, "Generating emergency 2FA passcode...");
-                $this->processEmergencyPasscode($chatId);
-                break;
-
             case 'server':
             case 'server_health':
                 TelegramService::answerCallbackQuery($callbackId, "Fetching server diagnostics...");
                 $this->processServerHealth($chatId);
-                break;
-
-            case 'backup':
-            case 'db_backup':
-                TelegramService::answerCallbackQuery($callbackId, "Creating SQL database dump...");
-                $this->processDatabaseBackup($chatId);
                 break;
 
             case 'download_pdf':
@@ -219,42 +239,7 @@ class TelegramWebhookController extends Controller
                 break;
 
             case 'export_members':
-                TelegramService::answerCallbackQuery($callbackId, "Generating Members CSV...");
-                try {
-                    $members = Member::where('status', 'active')->orderBy('id', 'asc')->get();
-                    $csvFileName = "PMCC_Active_Members_" . date('Y_m_d') . ".csv";
-                    $tempPath = storage_path("app/{$csvFileName}");
-
-                    $fp = fopen($tempPath, 'w');
-                    fprintf($fp, chr(0xEF).chr(0xBB).chr(0xBF));
-                    fputcsv($fp, ['ID', 'Reg No', 'Full Name', 'Email', 'Phone', 'Expiry Date', 'Status']);
-
-                    foreach ($members as $m) {
-                        $reg = $m->membership_id_assigned ?: ($m->prev_membership_no ?: "PMCC-{$m->id}");
-                        fputcsv($fp, [
-                            $m->id,
-                            $reg,
-                            $m->full_name,
-                            $m->email ?? 'N/A',
-                            $m->phone ?? 'N/A',
-                            $m->expiry_date ?? 'N/A',
-                            strtoupper($m->status)
-                        ]);
-                    }
-                    fclose($fp);
-
-                    TelegramService::sendDocument(
-                        $chatId,
-                        $tempPath,
-                        $csvFileName,
-                        "📄 <b>PMCC-UK Active Members Roster Export</b>\n\nTotal Active Members: <code>" . count($members) . "</code>"
-                    );
-
-                    if (file_exists($tempPath)) unlink($tempPath);
-                } catch (\Exception $e) {
-                    Log::error("Telegram Export Members Failed: " . $e->getMessage());
-                    TelegramService::sendMessageToChat($chatId, "❌ <b>Export Error:</b> " . htmlspecialchars($e->getMessage()));
-                }
+                TelegramService::answerCallbackQuery($callbackId, "Disabled for security. Use the Admin Web Portal.", true);
                 break;
 
             case 'check_in_summary':
@@ -767,21 +752,9 @@ class TelegramWebhookController extends Controller
             return;
         }
 
-        // Command: /passcode or /security_passcode
-        if (in_array(strtolower($text), ['/passcode', '/security_passcode', 'passcode'])) {
-            $this->processEmergencyPasscode($chatId);
-            return;
-        }
-
         // Command: /server or /health
         if (in_array(strtolower($text), ['/server', '/health', 'server', 'health'])) {
             $this->processServerHealth($chatId);
-            return;
-        }
-
-        // Command: /backup or /db_backup
-        if (in_array(strtolower($text), ['/backup', '/db_backup', 'backup'])) {
-            $this->processDatabaseBackup($chatId);
             return;
         }
 
@@ -834,9 +807,7 @@ class TelegramWebhookController extends Controller
             "• <code>/logs</code> - Recent Activity Logs (10 Records)\n" .
             "• <code>/stats</code> - Live Dashboard & Revenue\n" .
             "• <code>/security</code> - WAF & Security Logs\n" .
-            "• <code>/passcode</code> - Emergency 2FA Code\n" .
             "• <code>/server</code> - Server Health Diagnostics\n" .
-            "• <code>/backup</code> - Send SQL DB Backup\n" .
             "• <code>/income 150 Fee Payment</code> - Log Income\n" .
             "• <code>/expense 45 Cleaning Deposit</code> - Log Expense"
         );
@@ -850,7 +821,7 @@ class TelegramWebhookController extends Controller
         $menuText = "🛡️ <b>PMCC-UK Telegram Admin Control Panel</b>\n\n" .
             "Hello <b>{$userName}</b>! Select an admin control tool from below:\n" .
             "• <code>/logins</code> | <code>/logs</code> | <code>/stats</code> | <code>/security</code>\n" .
-            "• <code>/passcode</code> | <code>/server</code> | <code>/backup</code> | <code>/income</code>";
+            "• <code>/server</code> | <code>/income</code> | <code>/expense</code>";
 
         $menuButtons = [
             [
@@ -862,10 +833,6 @@ class TelegramWebhookController extends Controller
                 ['text' => '📋 System Activity Logs (10)', 'callback_data' => 'menu_action:system_logs']
             ],
             [
-                ['text' => '🔑 Emergency 2FA Code', 'callback_data' => 'menu_action:passcode'],
-                ['text' => '💾 SQL Database Backup', 'callback_data' => 'menu_action:db_backup']
-            ],
-            [
                 ['text' => '🖥️ Server Diagnostics', 'callback_data' => 'menu_action:server_health'],
                 ['text' => '⏳ Pending Approvals Hub', 'callback_data' => 'menu_action:pending_queue']
             ],
@@ -875,14 +842,13 @@ class TelegramWebhookController extends Controller
             ],
             [
                 ['text' => '🔍 Member / Ticket Lookup', 'callback_data' => 'menu_action:lookup'],
-                ['text' => '📄 Export Members CSV', 'callback_data' => 'menu_action:export_members']
+                ['text' => '🎟️ Live Event Check-Ins', 'callback_data' => 'menu_action:check_in_summary']
             ],
             [
-                ['text' => '🎟️ Live Event Check-Ins', 'callback_data' => 'menu_action:check_in_summary'],
-                ['text' => '📢 Send Broadcast Alert', 'callback_data' => 'menu_action:broadcast']
+                ['text' => '📢 Send Broadcast Alert', 'callback_data' => 'menu_action:broadcast'],
+                ['text' => '🌐 Website Maintenance Status', 'callback_data' => 'menu_action:maint_status']
             ],
             [
-                ['text' => '🌐 Website Maintenance Status', 'callback_data' => 'menu_action:maint_status'],
                 ['text' => '❓ Admin Support & Commands', 'callback_data' => 'menu_action:support']
             ]
         ];
@@ -1219,30 +1185,6 @@ class TelegramWebhookController extends Controller
     }
 
     /**
-     * Feature 12: Emergency 2FA Passcode Generator
-     */
-    protected function processEmergencyPasscode(string $chatId)
-    {
-        $admins = \App\Models\Admin::all();
-        if ($admins->isEmpty()) {
-            TelegramService::sendMessageToChat($chatId, "❌ <b>No admin accounts found in system.</b>");
-            return;
-        }
-
-        $otpCode = (string) rand(100000, 999999);
-        foreach ($admins as $admin) {
-            Cache::put("admin_emergency_2fa_{$admin->id}", $otpCode, 900); // 15 mins expiry
-        }
-
-        $msg = "🔑 <b>PMCC-UK Emergency Admin 2FA Passcode</b>\n\n" .
-            "Emergency OTP Code: <code>{$otpCode}</code>\n" .
-            "⏱️ <b>Expires In:</b> <code>15 Minutes</code>\n\n" .
-            "<i>Use this single-use 6-digit passcode on the 2FA login verification screen if you are locked out of Google Authenticator.</i>";
-
-        TelegramService::sendMessageToChat($chatId, $msg);
-    }
-
-    /**
      * Feature 8: Server Health & Storage Diagnostics
      */
     protected function processServerHealth(string $chatId)
@@ -1279,71 +1221,6 @@ class TelegramWebhookController extends Controller
             "🔒 <b>SSL Protection:</b> 🟢 HTTPS Active";
 
         TelegramService::sendMessageToChat($chatId, $msg);
-    }
-
-    /**
-     * Feature 7: Automated Database SQL Dump & Backup
-     */
-    protected function processDatabaseBackup(string $chatId)
-    {
-        TelegramService::sendMessageToChat($chatId, "⏳ <i>Generating full MySQL database dump for PMCC-UK...</i>");
-
-        try {
-            $tables = \DB::select('SHOW TABLES');
-            $dbName = config('database.connections.mysql.database');
-            $tableKey = "Tables_in_" . $dbName;
-
-            $sqlContent = "-- PMCC-UK Database Backup\n";
-            $sqlContent .= "-- Generated at: " . date('Y-m-d H:i:s') . "\n";
-            $sqlContent .= "-- Server Host: pmccuk.org\n\n";
-            $sqlContent .= "SET FOREIGN_KEY_CHECKS=0;\n\n";
-
-            foreach ($tables as $tblObj) {
-                $tableName = $tblObj->$tableKey ?? current((array)$tblObj);
-                if (!$tableName) continue;
-
-                $createTableRes = \DB::select("SHOW CREATE TABLE `{$tableName}`");
-                $createSql = $createTableRes[0]->{'Create Table'} ?? null;
-                if ($createSql) {
-                    $sqlContent .= "DROP TABLE IF EXISTS `{$tableName}`;\n";
-                    $sqlContent .= $createSql . ";\n\n";
-                }
-
-                $rows = \DB::table($tableName)->get();
-                if ($rows->count() > 0) {
-                    foreach ($rows as $row) {
-                        $rowArray = (array)$row;
-                        $columns = array_keys($rowArray);
-                        $values = array_map(function($val) {
-                            if (is_null($val)) return 'NULL';
-                            return \DB::getPdo()->quote($val);
-                        }, array_values($rowArray));
-
-                        $sqlContent .= "INSERT INTO `{$tableName}` (`" . implode("`, `", $columns) . "`) VALUES (" . implode(", ", $values) . ");\n";
-                    }
-                    $sqlContent .= "\n";
-                }
-            }
-
-            $sqlContent .= "SET FOREIGN_KEY_CHECKS=1;\n";
-
-            $filename = "PMCC_Database_Backup_" . date('Y_m_d_His') . ".sql";
-            $tempPath = storage_path("app/{$filename}");
-            file_put_contents($tempPath, $sqlContent);
-
-            $caption = "💾 <b>PMCC-UK Full Database Backup</b>\n\n" .
-                "📅 <b>Date:</b> " . date('d M Y H:i:s') . "\n" .
-                "🗄️ <b>File:</b> <code>{$filename}</code>\n" .
-                "📦 <b>Size:</b> " . round(filesize($tempPath) / 1024, 2) . " KB";
-
-            TelegramService::sendDocument($chatId, $tempPath, $filename, $caption);
-
-            if (file_exists($tempPath)) unlink($tempPath);
-
-        } catch (\Exception $e) {
-            Log::error("Telegram Database Backup Failed: " . $e->getMessage());
-            TelegramService::sendMessageToChat($chatId, "❌ <b>Database Backup Error:</b> " . htmlspecialchars($e->getMessage()));
-        }
     }
 
     /**
@@ -1412,9 +1289,7 @@ class TelegramWebhookController extends Controller
             "   <i>Example:</i> <code>/expense 45 Hall Cleaning Deposit</code>\n\n" .
             "🛡️ <b>Security & System Diagnostics:</b>\n" .
             "• <b>/security</b> - View WAF firewall status & threat alert logs\n" .
-            "• <b>/passcode</b> - Generate a 15-min emergency 6-digit 2FA OTP code\n" .
-            "• <b>/server</b> - Check server RAM, disk space, DB size, & SSL status\n" .
-            "• <b>/backup</b> - Generate & dispatch full SQL database backup file\n\n" .
+            "• <b>/server</b> - Check server RAM, disk space, DB size, & SSL status\n\n" .
             "⚡ <b>Approval Quick Commands:</b>\n" .
             "• <code>/approve_mem [ID]</code> - Instantly approve member application #ID\n" .
             "• <code>/decline_mem [ID]</code> - Decline member application #ID\n\n" .

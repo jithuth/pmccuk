@@ -17,13 +17,13 @@
 <section class="py-20 bg-slate-50">
     <div class="max-w-4xl mx-auto px-4">
         <div class="bg-white p-12 md:p-16 rounded-[2.5rem] shadow-xl shadow-slate-200/50 border border-slate-100 prose prose-slate max-w-none">
-            {!! $settings['legal_accessibility'] ?? '
+            {!! \App\Services\HtmlSanitizer::clean($settings['legal_accessibility'] ?? '
             <p class="lead">PMCC is committed to making its website and cultural events accessible to everyone, including individuals with disabilities. We strive to improve web accessibility in accordance with WCAG 2.1 guidelines.</p>
             <h3>1. Web Design</h3>
             <p>Our website utilizes semantic HTML structure, proper ARIA tags, and high-contrast color balances to accommodate screen readers and assistive devices.</p>
             <h3>2. Event Accommodations</h3>
             <p>We work to secure event venues that accommodate physical access and provide support requirements for members when requested.</p>
-            ' !!}
+            ') !!}
         </div>
     </div>
 </section>

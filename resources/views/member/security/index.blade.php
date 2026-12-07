@@ -308,7 +308,7 @@
                 1. Scan this QR code using your Authenticator app (e.g. Google Authenticator, Microsoft Authenticator):
             </p>
             <div class="text-center p-4 bg-slate-50 border border-slate-200 rounded-2xl">
-                <img id="mfaQrImg" src="" alt="MFA QR Code" class="mx-auto w-48 h-48 border border-white shadow-sm rounded-xl">
+                <div id="mfaQrContainer" class="mx-auto inline-block p-2 bg-white border border-white shadow-sm rounded-xl" style="min-width:192px;min-height:192px;"></div>
                 <div class="mt-3 text-xs text-slate-500">
                     <span>Manual Setup Key:</span>
                     <code id="mfaSecretKey" class="block mt-1 font-mono font-bold text-slate-800 bg-white p-2 rounded border border-slate-200 select-all tracking-wider text-sm"></code>
@@ -416,6 +416,7 @@
     </div>
 </div>
 
+<script src="{{ asset('js/qrcode.min.js') }}"></script>
 <script>
 function startMfaEnrollment() {
     const modal = document.getElementById('mfaSetupModal');
@@ -437,7 +438,16 @@ function startMfaEnrollment() {
     .then(r => r.json())
     .then(data => {
         if (data.success) {
-            document.getElementById('mfaQrImg').src = data.qr_image_url;
+            const qrWrap = document.getElementById('mfaQrContainer');
+            qrWrap.innerHTML = '';
+            if (typeof QRCode !== 'undefined' && data.otp_auth_url) {
+                new QRCode(qrWrap, {
+                    text: data.otp_auth_url,
+                    width: 180,
+                    height: 180,
+                    correctLevel: QRCode.CorrectLevel.M
+                });
+            }
             document.getElementById('mfaSecretKey').innerText = data.secret;
         } else {
             alert('Failed to generate MFA setup: ' + (data.message || 'Unknown error'));

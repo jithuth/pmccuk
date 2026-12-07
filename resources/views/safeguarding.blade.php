@@ -17,13 +17,13 @@
 <section class="py-20 bg-slate-50">
     <div class="max-w-4xl mx-auto px-4">
         <div class="bg-white p-12 md:p-16 rounded-[2.5rem] shadow-xl shadow-slate-200/50 border border-slate-100 prose prose-slate max-w-none">
-            {!! $settings['legal_safeguarding'] ?? '
+            {!! \App\Services\HtmlSanitizer::clean($settings['legal_safeguarding'] ?? '
             <p class="lead">PMCC is committed to safeguarding children, young people, and vulnerable adults. We ensure all activities involving children are conducted with proper supervision, DBS-checked volunteers where necessary, and compliance with local safeguarding guidelines.</p>
             <h3>1. Child Safety</h3>
             <p>During all cultural and community events, children must remain under primary parental supervision unless registered in designated supervised children activities.</p>
             <h3>2. DBS Verifications</h3>
             <p>Our volunteers working directly with children are subject to appropriate Disclosure and Barring Service (DBS) checks in compliance with UK laws.</p>
-            ' !!}
+            ') !!}
         </div>
     </div>
 </section>

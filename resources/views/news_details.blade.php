@@ -40,7 +40,7 @@
 
         <!-- Content -->
         <div class="prose prose-lg max-w-none text-slate-700 leading-loose prose-h2:font-black prose-h2:text-slate-900 prose-h2:uppercase prose-h2:tracking-tight prose-p:mb-8 font-medium text-justify">
-            {!! $item->content !!}
+            {!! \App\Services\HtmlSanitizer::clean($item->content) !!}
         </div>
 
         <div class="mt-20 pt-10 border-t flex flex-wrap gap-4 items-center justify-between">

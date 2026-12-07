@@ -37,12 +37,29 @@ const msgRetryCounterCache = NodeCacheModule
     : new Map();
 
 const app = express();
-app.use(cors());
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'https://pmccuk.org,https://www.pmccuk.org')
+    .split(',')
+    .map(o => o.trim())
+    .filter(Boolean);
+
+app.use(cors({
+    origin: function (origin, callback) {
+        if (!origin || ALLOWED_ORIGINS.includes(origin)) {
+            return callback(null, true);
+        }
+        return callback(new Error('Not allowed by CORS'));
+    },
+    credentials: false,
+}));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 const PORT = parseInt(process.env.PORT || '8085', 10);
-const API_KEY = (process.env.API_KEY || 'pmcc_wa_sec_key_2026_x9').trim();
+const API_KEY = (process.env.API_KEY || '').trim();
+if (!API_KEY || API_KEY.length < 16) {
+    console.error('[FATAL] Missing or weak API_KEY environment variable. Set a strong API_KEY (>=16 chars) before starting whatsapp-server.');
+    process.exit(1);
+}
 const SESSION_DIR = path.resolve(process.env.SESSION_DIR || path.join(__dirname, 'session_auth'));
 const LOGS_DIR = path.resolve(__dirname, 'logs');
 const LOG_FILE = path.join(LOGS_DIR, 'whatsapp.log');
@@ -208,13 +225,13 @@ function logEvent(type, level, message, details = null) {
 // ── Authentication Middleware ──
 function authenticate(req, res, next) {
     const authHeader = req.headers['authorization'];
-    const queryKey = req.query.api_key;
+    const xApiKey = req.headers['x-api-key'];
     
     let token = null;
     if (authHeader && authHeader.startsWith('Bearer ')) {
         token = authHeader.substring(7).trim();
-    } else if (queryKey) {
-        token = String(queryKey).trim();
+    } else if (xApiKey) {
+        token = String(xApiKey).trim();
     }
 
     if (!token || token !== API_KEY) {

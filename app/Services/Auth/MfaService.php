@@ -42,8 +42,8 @@ class MfaService
         // Store pending enrollment secret securely in session
         session(["mfa_enrollment_{$userType}_{$user->id}" => encrypt($secret)]);
 
-        // QR Code URL using QRServer API (fallback-safe and no GD/Imagick dependencies)
-        $qrImageUrl = 'https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=' . urlencode($otpAuthUrl);
+        // SEC-010: Do not send TOTP secrets to external QR APIs; render locally in browser via qrcode.min.js
+        $qrImageUrl = null;
 
         AuthAuditService::log(
             eventCategory: 'mfa',

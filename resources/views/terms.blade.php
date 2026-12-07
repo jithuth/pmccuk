@@ -17,13 +17,13 @@
 <section class="py-20 bg-slate-50">
     <div class="max-w-4xl mx-auto px-4">
         <div class="bg-white p-12 md:p-16 rounded-[2.5rem] shadow-xl shadow-slate-200/50 border border-slate-100 prose prose-slate max-w-none">
-            {!! $settings['legal_terms_conditions'] ?? '
+            {!! \App\Services\HtmlSanitizer::clean($settings['legal_terms_conditions'] ?? '
             <p class="lead">The membership fee is £5 per annum for both families and individuals. The year runs from January to December. Your data is protected under PMCC\'s privacy policy and used solely for community communication.</p>
             <h3>1. Membership Terms</h3>
             <p>Annual subscriptions are renewable in January of each year. Membership is voluntary and provides access to cultural celebrations and general community communications.</p>
             <h3>2. Code of Conduct</h3>
             <p>Members must abide by the rules of the community and act respectfully during cultural events.</p>
-            ' !!}
+            ') !!}
         </div>
     </div>
 </section>

@@ -17,13 +17,13 @@
 <section class="py-20 bg-slate-50">
     <div class="max-w-4xl mx-auto px-4">
         <div class="bg-white p-12 md:p-16 rounded-[2.5rem] shadow-xl shadow-slate-200/50 border border-slate-100 prose prose-slate max-w-none">
-            {!! $settings['legal_cookie_policy'] ?? '
+            {!! \App\Services\HtmlSanitizer::clean($settings['legal_cookie_policy'] ?? '
             <p class="lead">Our system uses cookies solely for authentication and session management to ensure a smooth administrative experience.</p>
             <h3>1. What are cookies?</h3>
             <p>Cookies are small text files placed on your device to store data that can be recalled by a web server in the domain that placed the cookie.</p>
             <h3>2. How we use cookies</h3>
             <p>We use session cookies and authentication cookies to maintain your login status and ensure security across our platform. These cookies are strictly necessary for the system to function.</p>
-            ' !!}
+            ') !!}
         </div>
     </div>
 </section>

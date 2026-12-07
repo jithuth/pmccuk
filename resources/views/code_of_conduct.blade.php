@@ -17,13 +17,13 @@
 <section class="py-20 bg-slate-50">
     <div class="max-w-4xl mx-auto px-4">
         <div class="bg-white p-12 md:p-16 rounded-[2.5rem] shadow-xl shadow-slate-200/50 border border-slate-100 prose prose-slate max-w-none">
-            {!! $settings['legal_code_of_conduct'] ?? '
+            {!! \App\Services\HtmlSanitizer::clean($settings['legal_code_of_conduct'] ?? '
             <p class="lead">Members are expected to treat all other community members, volunteers, and guests with respect, dignity, and inclusivity. Harassment, discrimination, or abusive behaviour during events or on community platforms will result in termination of membership.</p>
             <h3>1. Mutual Respect</h3>
             <p>We celebrate diversity and cultural unity. Discrimination based on gender, race, religion, or background is strictly prohibited.</p>
             <h3>2. Events Behaviour</h3>
             <p>Members must maintain high standards of social responsibility during all community gatherings, ensuring a safe environment for all families and participants.</p>
-            ' !!}
+            ') !!}
         </div>
     </div>
 </section>

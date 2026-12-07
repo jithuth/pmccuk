@@ -17,13 +17,13 @@
 <section class="py-20 bg-slate-50">
     <div class="max-w-4xl mx-auto px-4">
         <div class="bg-white p-12 md:p-16 rounded-[2.5rem] shadow-xl shadow-slate-200/50 border border-slate-100 prose prose-slate max-w-none">
-            {!! $settings['legal_refund_cancellation'] ?? '
+            {!! \App\Services\HtmlSanitizer::clean($settings['legal_refund_cancellation'] ?? '
             <p class="lead">Tickets purchased for PMCC events are non-refundable except in cases where the event is cancelled or rescheduled. Under exceptional circumstances, refund requests submitted 7 days prior to the event may be considered by the committee.</p>
             <h3>1. Event Cancellations</h3>
             <p>If an event organized by PMCC is cancelled, ticket holders will be offered a full refund or option to transfer ticket value to a future rescheduled event.</p>
             <h3>2. Committee Discretion</h3>
             <p>Exceptional refund requests due to emergency situations must be submitted in writing to the committee via our official contact channel at least 7 days before the event starts.</p>
-            ' !!}
+            ') !!}
         </div>
     </div>
 </section>

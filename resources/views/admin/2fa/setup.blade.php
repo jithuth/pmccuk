@@ -93,10 +93,22 @@
                         </div>
                     </div>
                     <div class="col-md-4 text-center">
-                        <img src="{{ $qrImageUrl }}"
-                             alt="2FA QR Code" class="border rounded p-1"
-                             style="width:180px;height:180px;">
+                        <div id="mfaQrContainer" class="border rounded p-2 d-inline-block bg-white" style="min-width:188px;min-height:188px;"></div>
                         <p class="text-muted small mt-2">Scan with your app</p>
+                        <script src="{{ asset('js/qrcode.min.js') }}"></script>
+                        <script>
+                            document.addEventListener('DOMContentLoaded', function () {
+                                var container = document.getElementById('mfaQrContainer');
+                                if (container && typeof QRCode !== 'undefined') {
+                                    new QRCode(container, {
+                                        text: @json($otpAuthUrl),
+                                        width: 172,
+                                        height: 172,
+                                        correctLevel: QRCode.CorrectLevel.M
+                                    });
+                                }
+                            });
+                        </script>
                     </div>
                 </div>
 

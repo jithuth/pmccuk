@@ -19,13 +19,13 @@
         <div class="max-w-4xl mx-auto px-4">
             <div
                 class="bg-white p-12 md:p-16 rounded-[2.5rem] shadow-xl shadow-slate-200/50 border border-slate-100 prose prose-slate max-w-none">
-                {!! $settings['legal_privacy_policy'] ?? '
+                {!! \App\Services\HtmlSanitizer::clean($settings['legal_privacy_policy'] ?? '
                 <p class="lead">We value your privacy. Your community communication details and PII are stored securely and encrypted in our database.</p>
                 <h3>1. Information Collection</h3>
                 <p>We collect membership information, email addresses, and phone numbers during the registration and renewal processes solely for community communication and verification.</p>
                 <h3>2. Data Encryption</h3>
                 <p>Any personally identifiable information (PII) like name, phone, and address is securely encrypted in transit and at rest.</p>
-                ' !!}
+                ') !!}
             </div>
         </div>
     </section>

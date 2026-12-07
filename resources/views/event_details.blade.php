@@ -58,7 +58,7 @@
                     </h2>
                     
                     <div class="prose prose-xl text-slate-600 leading-[1.8] text-left font-medium max-w-none prose-p:mb-8 whitespace-pre-line">
-                        {!! $event->description !!}
+                        {!! \App\Services\HtmlSanitizer::clean($event->description) !!}
                     </div>
                 </div>
 

@@ -19,26 +19,20 @@ class MemberApiController extends Controller
      */
     public function health(Request $request)
     {
-        $startTime = microtime(true);
         $dbStatus = 'up';
-        $dbLatency = 0;
-
         try {
-            $dbStart = microtime(true);
             \Illuminate\Support\Facades\DB::select('SELECT 1');
-            $dbLatency = round((microtime(true) - $dbStart) * 1000, 2);
         } catch (\Exception $e) {
-            $dbStatus = 'down: ' . $e->getMessage();
+            $dbStatus = 'down';
         }
 
         $storageStatus = 'up';
         try {
-            $storageWritable = is_writable(storage_path('framework/cache'));
-            if (!$storageWritable) {
-                $storageStatus = 'read-only';
+            if (!is_writable(storage_path('framework/cache'))) {
+                $storageStatus = 'degraded';
             }
         } catch (\Exception $e) {
-            $storageStatus = 'down: ' . $e->getMessage();
+            $storageStatus = 'down';
         }
 
         $cacheStatus = 'up';
@@ -48,36 +42,21 @@ class MemberApiController extends Controller
                 $cacheStatus = 'degraded';
             }
         } catch (\Exception $e) {
-            $cacheStatus = 'down: ' . $e->getMessage();
+            $cacheStatus = 'down';
         }
 
-        $totalLatency = round((microtime(true) - $startTime) * 1000, 2);
-        $isHealthy = str_starts_with($dbStatus, 'up') && str_starts_with($storageStatus, 'up');
+        $isHealthy = ($dbStatus === 'up') && ($storageStatus === 'up');
 
+        // SEC-018: Minimize public health-check output (no PHP/Laravel versions, DB driver, or raw errors)
         return response()->json([
             'status' => $isHealthy ? 'healthy' : 'unhealthy',
             'timestamp' => now()->toIso8601String(),
-            'environment' => config('app.env'),
-            'response_time_ms' => $totalLatency,
             'checks' => [
-                'database' => [
-                    'status' => $dbStatus,
-                    'connection' => config('database.default'),
-                    'latency_ms' => $dbLatency
-                ],
-                'storage' => [
-                    'status' => $storageStatus,
-                ],
-                'cache' => [
-                    'status' => $cacheStatus,
-                ]
+                'database' => $dbStatus,
+                'storage' => $storageStatus,
+                'cache' => $cacheStatus,
             ],
-            'app' => [
-                'name' => config('app.name', 'PMCC-UK'),
-                'laravel_version' => app()->version(),
-                'php_version' => PHP_VERSION,
-            ]
-        ], $isHealthy ? 200 : 500);
+        ], $isHealthy ? 200 : 503);
     }
 
     /**
@@ -106,13 +85,8 @@ class MemberApiController extends Controller
             ], 401);
         }
 
-        // Verify password against password hash or legacy DOB verification
-        $passwordValid = false;
-        if (!empty($member->password) && Hash::check($request->password, $member->password)) {
-            $passwordValid = true;
-        } elseif (!empty($member->dob) && (trim($member->dob) === trim($request->password) || date('Y-m-d', strtotime($member->dob)) === trim($request->password))) {
-            $passwordValid = true;
-        }
+        // Verify password strictly against bcrypt password hash (DOB fallback removed)
+        $passwordValid = !empty($member->password) && Hash::check($request->password, $member->password);
 
         if (!$passwordValid) {
             return response()->json([

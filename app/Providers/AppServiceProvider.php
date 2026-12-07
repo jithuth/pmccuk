@@ -119,7 +119,23 @@ class AppServiceProvider extends ServiceProvider
                     }
                 }
 
-                View::share('settings', $settings);
+                // SEC-012: Share only an explicit allowlist of non-secret settings globally with views.
+                // Secrets (mail_password, telegram_bot_token, whatsapp keys, waf_ip_blocklist, etc.) stay server-side.
+                $publicSettingKeys = [
+                    'site_name', 'site_tagline', 'logo', 'favicon',
+                    'seo_title', 'seo_description', 'seo_keywords',
+                    'contact_email', 'contact_phone', 'contact_address',
+                    'social_facebook', 'social_instagram', 'social_youtube', 'social_twitter',
+                    'hero_title', 'hero_subtitle', 'hero_image',
+                    'pres_name', 'pres_title', 'pres_message', 'pres_image',
+                    'bank_account_name', 'bank_account_no', 'bank_sort_code',
+                    'legal_privacy_policy', 'legal_terms_conditions', 'legal_cookie_policy',
+                    'legal_refund_cancellation', 'legal_safeguarding', 'legal_code_of_conduct', 'legal_accessibility',
+                    'maintenance_mode',
+                ];
+                $publicSettings = $settings->only($publicSettingKeys);
+
+                View::share('settings', $publicSettings);
                 View::share('menus', $menus);
             }
         } catch (\Throwable $e) {

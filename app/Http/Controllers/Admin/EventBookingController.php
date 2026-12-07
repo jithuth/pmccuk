@@ -261,4 +261,28 @@ class EventBookingController extends Controller
 
         return view('admin.events.stats', compact('stats', 'global'));
     }
+
+    /**
+     * SEC-011: Serve student identity documents exclusively to authenticated admins from private storage.
+     */
+    public function downloadStudentDoc($id)
+    {
+        $booking = EventBooking::findOrFail($id);
+        $path = ltrim((string) $booking->student_doc_path, '/');
+
+        if ($path === '' || str_contains($path, '..') || str_contains($path, '\\')) {
+            abort(404);
+        }
+
+        if (\Illuminate\Support\Facades\Storage::disk('local')->exists($path)) {
+            return \Illuminate\Support\Facades\Storage::disk('local')->response($path);
+        }
+
+        // Legacy fallback for pre-migration uploads
+        if (\Illuminate\Support\Facades\Storage::disk('public')->exists($path)) {
+            return \Illuminate\Support\Facades\Storage::disk('public')->response($path);
+        }
+
+        abort(404);
+    }
 }

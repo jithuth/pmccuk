@@ -76,6 +76,7 @@ class TwoFactorController extends Controller
         return view('admin.2fa.setup', [
             'secret'     => $enrollment['secret'],
             'qrImageUrl' => $enrollment['qr_image_url'],
+            'otpAuthUrl' => $enrollment['otp_auth_url'],
             'enabled'    => $admin->two_factor_enabled,
         ]);
     }
