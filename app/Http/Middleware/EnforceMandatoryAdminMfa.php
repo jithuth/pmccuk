@@ -20,8 +20,8 @@ class EnforceMandatoryAdminMfa
             $mandatoryMfa = SecurityPolicy::get('admin_mandatory_mfa', true);
 
             if ($mandatoryMfa && empty($admin->two_factor_enabled)) {
-                // If not enabled, only allow 2FA setup, setup confirmation, or logout
-                if (!$request->routeIs('admin.2fa.setup*') && !$request->routeIs('admin.logout')) {
+                // If not enabled, only allow 2FA setup/confirm/challenge routes or logout
+                if (!$request->routeIs('admin.2fa.*') && !$request->routeIs('admin.logout')) {
                     if ($request->expectsJson()) {
                         return response()->json([
                             'success' => false,
