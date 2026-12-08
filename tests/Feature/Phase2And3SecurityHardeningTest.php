@@ -78,4 +78,32 @@ class Phase2And3SecurityHardeningTest extends TestCase
         $this->assertArrayNotHasKey('environment', $json);
         $this->assertArrayNotHasKey('app', $json);
     }
+
+    public function test_api_rejects_unsigned_legacy_tokens_and_query_string_tokens(): void
+    {
+        // Unsigned token (missing HMAC signature)
+        $unsignedToken = base64_encode('1:00000000-0000-0000-0000-000000000000:' . time());
+        $this->withHeader('Authorization', 'Bearer ' . $unsignedToken)
+            ->getJson('/api/v1/member/profile')
+            ->assertStatus(401);
+
+        // Signed token passed via query string instead of Authorization header
+        $sig = hash_hmac('sha256', '1:00000000-0000-0000-0000-000000000000:' . time(), config('app.key'));
+        $signedToken = base64_encode('1:00000000-0000-0000-0000-000000000000:' . time() . ':' . $sig);
+        $this->getJson('/api/v1/member/profile?token=' . urlencode($signedToken))
+            ->assertStatus(401);
+    }
+
+    public function test_openwa_service_does_not_have_hardcoded_fallback_api_key(): void
+    {
+        $content = file_get_contents(app_path('Services/OpenWaService.php'));
+        $this->assertStringNotContainsString('pmcc_wa_sec_key_2026_x9', $content);
+    }
+
+    public function test_csp_does_not_permit_unsafe_eval(): void
+    {
+        $csp = (string) $this->getJson('/api/health')->headers->get('Content-Security-Policy', '');
+        $this->assertNotEmpty($csp);
+        $this->assertStringNotContainsString("'unsafe-eval'", $csp);
+    }
 }

@@ -18,6 +18,7 @@ Route::prefix('v1')->group(function () {
 
     // Auth (rate-limited)
     Route::post('/auth/login', [MemberApiController::class, 'login'])->middleware('throttle:login');
+    Route::post('/auth/logout', [MemberApiController::class, 'logout']);
 
     // Member Endpoints (Authenticated via Bearer Token)
     Route::get('/member/profile', [MemberApiController::class, 'profile']);

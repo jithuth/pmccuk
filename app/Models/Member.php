@@ -5,10 +5,11 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use App\Traits\HasSmartDecryption;
 use Illuminate\Support\Str;
+use Laravel\Sanctum\HasApiTokens;
 
 class Member extends Authenticatable
 {
-    use SoftDeletes, HasSmartDecryption, Notifiable;
+    use HasApiTokens, SoftDeletes, HasSmartDecryption, Notifiable;
 
     protected static function boot()
     {

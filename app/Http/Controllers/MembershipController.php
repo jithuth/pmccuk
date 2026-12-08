@@ -45,10 +45,12 @@ class MembershipController extends Controller
 
         // Check for Placeholder Email
         if (str_ends_with(strtolower($email), '@placeholder.pmcc')) {
+            $supportPhone = \App\Models\Setting::where('setting_key', 'contact_phone')->value('setting_value') ?: 'the PMCC-UK office';
+            $supportEmail = \App\Models\Setting::where('setting_key', 'contact_email')->value('setting_value') ?: 'info@pmccuk.org';
             return response()->json([
                 'success' => false,
                 'is_placeholder_email' => true,
-                'message' => 'Your email address is currently a placeholder. Please contact Mr. Tom Jacob (Treasurer) at 07901296858 to update your email before renewing.'
+                'message' => "Your email address is currently a placeholder. Please contact {$supportEmail} ({$supportPhone}) to update your email before renewing."
             ]);
         }
 

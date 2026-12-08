@@ -32,6 +32,9 @@ class SecurityCenterController extends Controller
         if (!in_array($admin->role, ['admin', 'superadmin', 'privacy_officer']) && !$admin->hasRole(['admin', 'superadmin', 'privacy_officer'])) {
             abort(403, 'Access denied. Security Centre requires privileged administrative permissions.');
         }
+        if ($admin->role !== 'admin') {
+            \Illuminate\Support\Facades\Gate::forUser($admin)->authorize('view-audit-logs');
+        }
 
         // Audit sensitive view access
         AuthAuditService::log(

@@ -88,12 +88,14 @@ class DashboardController extends Controller
     public function getMemberDetails($id)
     {
         $member = Member::with('children')->withTrashed()->findOrFail($id);
+        \Illuminate\Support\Facades\Gate::forUser(auth('admin')->user())->authorize('view', $member);
         return response()->json($member);
     }
 
     public function updateMember(Request $request, $id)
     {
         $member = Member::withTrashed()->findOrFail($id);
+        \Illuminate\Support\Facades\Gate::forUser(auth('admin')->user())->authorize('update', $member);
         
         // Validation to prevent null violations
         $request->validate([
@@ -133,7 +135,9 @@ class DashboardController extends Controller
 
     public function deleteMember($id)
     {
-        Member::findOrFail($id)->delete();
+        $member = Member::findOrFail($id);
+        \Illuminate\Support\Facades\Gate::forUser(auth('admin')->user())->authorize('delete', $member);
+        $member->delete();
         return back()->with('success', 'Member soft deleted.');
     }
 
@@ -436,6 +440,7 @@ class DashboardController extends Controller
     public function exportTransactions(Request $request)
     {
         $this->ensureSuperAdmin();
+        \Illuminate\Support\Facades\Gate::forUser(auth('admin')->user())->authorize('export-financials');
         $dFrom = $request->input('from', now()->startOfMonth()->format('Y-m-d'));
         $dTo = $request->input('to', now()->endOfMonth()->format('Y-m-d'));
         $fType = $request->input('f_type');
@@ -862,90 +867,6 @@ class DashboardController extends Controller
         $n = News::findOrFail($id);
         $n->delete();
         return redirect()->route('admin.news')->with('success', 'Article deleted.');
-    }
-
-    public function terminal()
-    {
-        $user = auth('admin')->user();
-        if (!$user || ($user->role !== 'superadmin' && $user->role !== 'admin' && $user->username !== 'superadmin')) {
-            abort(403, 'Unauthorized access to system terminal.');
-        }
-
-        // Send Telegram Alert
-        try {
-            $admin = auth('admin')->user();
-            \App\Services\TelegramService::sendMessage(
-                "💀 ⚠️ <b>Security Alert: System Terminal Page Accessed</b>\n\n" .
-                "👤 <b>User:</b> " . htmlspecialchars($admin->username) . " (ID: {$admin->id})\n" .
-                "🌐 <b>IP Address:</b> " . request()->ip()
-            );
-        } catch (\Exception $e) {}
-
-        return view('admin.config.terminal');
-    }
-
-    public function runTerminalCommand(Request $request)
-    {
-        $user = auth('admin')->user();
-        if (!$user || ($user->role !== 'superadmin' && $user->role !== 'admin' && $user->username !== 'superadmin')) {
-            return response()->json(['output' => 'FATAL: Unauthorized access attempted.'], 403);
-        }
-
-        $command = trim($request->input('command'));
-
-        // Send Telegram Alert
-        try {
-            $admin = auth('admin')->user();
-            \App\Services\TelegramService::sendMessage(
-                "💀 <b>Security Alert: System Terminal Command Executed</b>\n\n" .
-                "👤 <b>User:</b> " . htmlspecialchars($admin->username) . " (ID: {$admin->id})\n" .
-                "💻 <b>Command:</b> <code>" . htmlspecialchars($command) . "</code>\n" .
-                "🌐 <b>IP Address:</b> " . $request->ip()
-            );
-        } catch (\Exception $e) {}
-        
-        // Anti-Destructive patterns check
-        $destructive = ['migrate:fresh', 'db:wipe', 'key:generate', 'rm -rf /'];
-        foreach($destructive as $d) {
-            if (str_contains($command, $d)) {
-                return response()->json(['output' => "ERROR: Command '$d' is strictly prohibited via web terminal for safety."]);
-            }
-        }
-
-        // WhatsApp Daemon / Microservice commands
-        if (preg_match('/^(whatsapp|pm2)/i', $command)) {
-            $res = \App\Services\OpenWaService::runDaemonCommand($command);
-            return response()->json(['output' => $res['output'] ?? 'Executed.']);
-        }
-
-        // Composer commands
-        if (str_starts_with(strtolower($command), 'composer')) {
-            try {
-                $dir = base_path();
-                $proc = new \Symfony\Component\Process\Process(explode(' ', $command), $dir, [
-                    'HOME' => $_SERVER['HOME'] ?? (is_dir('/home/u601819832') ? '/home/u601819832' : getenv('HOME')),
-                    'PATH' => '/opt/alt/alt-nodejs20/root/usr/bin:/usr/local/bin:/usr/bin:/bin:' . (getenv('PATH') ?: '')
-                ]);
-                $proc->setTimeout(120);
-                $proc->run();
-                $out = $proc->getOutput() ?: $proc->getErrorOutput();
-                return response()->json(['output' => $out ?: 'Composer finished with no output.']);
-            } catch (\Throwable $e) {
-                return response()->json(['output' => "Composer execution error: " . $e->getMessage()]);
-            }
-        }
-
-        try {
-            // Clean common prefixes
-            $artisanCmd = str_replace(['php artisan ', 'artisan '], '', $command);
-            
-            \Illuminate\Support\Facades\Artisan::call($artisanCmd);
-            $output = \Illuminate\Support\Facades\Artisan::output();
-            
-            return response()->json(['output' => $output ?: 'Command executed successfully.']);
-        } catch (\Exception $e) {
-            return response()->json(['output' => "FATAL ERROR:\n" . $e->getMessage()]);
-        }
     }
 
     // --- EVENTS ---
@@ -1683,17 +1604,22 @@ class DashboardController extends Controller
     public function fileExplorer(Request $request)
     {
         $this->ensureSuperAdmin();
-        $subPath = $request->input('path', '');
-        // Security check: No parent directory traversal
-        if (str_contains($subPath, '..')) {
+        $subPath = trim((string) $request->input('path', ''), '/');
+
+        // SEC-013: Reject null bytes, backslashes, and parent-directory traversal
+        if ($subPath === '' || str_contains($subPath, "\0") || str_contains($subPath, '\\') || str_contains($subPath, '..')) {
             $subPath = '';
         }
 
-        $basePath = storage_path('app/public/');
-        $fullPath = $basePath . $subPath;
+        $baseReal = realpath(storage_path('app/public'));
+        if ($baseReal === false) {
+            abort(404);
+        }
 
-        if (!file_exists($fullPath)) {
-            $fullPath = $basePath;
+        $candidate = $subPath !== '' ? ($baseReal . DIRECTORY_SEPARATOR . $subPath) : $baseReal;
+        $fullPath = realpath($candidate);
+        if ($fullPath === false || !is_dir($fullPath) || ($fullPath !== $baseReal && !str_starts_with($fullPath, $baseReal . DIRECTORY_SEPARATOR))) {
+            $fullPath = $baseReal;
             $subPath = '';
         }
 
@@ -1705,20 +1631,23 @@ class DashboardController extends Controller
             if ($item == '.' || $item == '..')
                 continue;
 
-            $itemPath = $fullPath . '/' . $item;
+            $itemReal = realpath($fullPath . DIRECTORY_SEPARATOR . $item);
+            if ($itemReal === false || !str_starts_with($itemReal, $baseReal . DIRECTORY_SEPARATOR)) {
+                continue;
+            }
             $relPath = ($subPath ? $subPath . '/' : '') . $item;
 
-            if (is_dir($itemPath)) {
+            if (is_dir($itemReal)) {
                 $directories[] = [
                     'name' => $item,
                     'path' => $relPath,
-                    'count' => count(scandir($itemPath)) - 2
+                    'count' => count(scandir($itemReal)) - 2
                 ];
             } else {
                 $files[] = [
                     'name' => $item,
                     'path' => $relPath,
-                    'size' => round(filesize($itemPath) / 1024, 2),
+                    'size' => round(filesize($itemReal) / 1024, 2),
                     'url' => asset('storage/' . $relPath),
                     'is_image' => in_array(strtolower(pathinfo($item, PATHINFO_EXTENSION)), ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'])
                 ];
@@ -1731,13 +1660,16 @@ class DashboardController extends Controller
     public function deleteFile(Request $request)
     {
         $this->ensureSuperAdmin();
-        $path = $request->input('path');
-        if (str_contains($path, '..'))
+        $path = trim((string) $request->input('path', ''), '/');
+        if ($path === '' || str_contains($path, "\0") || str_contains($path, '\\') || str_contains($path, '..')) {
             return back()->with('error', 'Invalid path.');
+        }
 
-        $fullPath = storage_path('app/public/' . $path);
-        if (file_exists($fullPath) && !is_dir($fullPath)) {
-            unlink($fullPath);
+        $baseReal = realpath(storage_path('app/public'));
+        $fullReal = $baseReal ? realpath($baseReal . DIRECTORY_SEPARATOR . $path) : false;
+
+        if ($baseReal && $fullReal && is_file($fullReal) && str_starts_with($fullReal, $baseReal . DIRECTORY_SEPARATOR)) {
+            unlink($fullReal);
 
             // Send Telegram Alert
             try {
@@ -1753,7 +1685,7 @@ class DashboardController extends Controller
             return back()->with('success', 'File deleted.');
         }
 
-        return back()->with('error', 'File not found or is a directory.');
+        return back()->with('error', 'File not found or outside approved directory.');
     }
     public function systemRepair()
     {

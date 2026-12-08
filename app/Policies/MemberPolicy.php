@@ -29,6 +29,7 @@ class MemberPolicy
 
             return $actor->hasPermission('members.view.assigned')
                 || $actor->hasPermission('members.view.sensitive')
+                || $actor->role === 'admin'
                 || $actor->isSuperAdmin();
         }
 
@@ -70,7 +71,9 @@ class MemberPolicy
                 return false;
             }
 
-            return $actor->hasPermission('members.update') || $actor->isSuperAdmin();
+            return $actor->hasPermission('members.update')
+                || ($actor->role === 'admin' && !$actor->isDeveloper())
+                || $actor->isSuperAdmin();
         }
 
         return false;
@@ -108,7 +111,9 @@ class MemberPolicy
                 return false;
             }
 
-            return $actor->hasPermission('retention.execute') || $actor->isSuperAdmin();
+            return $actor->hasPermission('retention.execute')
+                || ($actor->role === 'admin' && !$actor->isDeveloper())
+                || $actor->isSuperAdmin();
         }
 
         return false;

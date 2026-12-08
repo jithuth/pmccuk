@@ -50,11 +50,21 @@ trait HasSmartDecryption
 
     /**
      * Override setAttribute to automatically encrypt designated attributes when assigned.
+     * Avoids naive prefix checks by verifying whether the value is already a valid encrypted payload.
      */
     public function setAttribute($key, $value)
     {
-        if (is_string($value) && !empty($value) && !str_starts_with($value, 'eyJ')) {
-            if ($this->isEncryptableAttribute($key)) {
+        if (is_string($value) && $value !== '' && $this->isEncryptableAttribute($key)) {
+            $alreadyEncrypted = false;
+            if (str_starts_with($value, 'eyJ')) {
+                try {
+                    Crypt::decryptString($value);
+                    $alreadyEncrypted = true;
+                } catch (\Throwable $e) {
+                    $alreadyEncrypted = false;
+                }
+            }
+            if (!$alreadyEncrypted) {
                 $value = Crypt::encryptString($value);
             }
         }

@@ -932,7 +932,7 @@ class TelegramWebhookController extends Controller
                       ->orWhere('membership_no', (string)$memberObj->id);
                 })
                 ->when($activeEventId, function($q) use ($activeEventId) {
-                    $q->orderByRaw("event_id = {$activeEventId} DESC");
+                    $q->orderByRaw("event_id = ? DESC", [(int) $activeEventId]);
                 })
                 ->first();
             }

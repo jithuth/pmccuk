@@ -125,6 +125,8 @@ class PrivacyOfficerController extends Controller
             'statusHistory.changer'
         ])->findOrFail($id);
 
+        Gate::forUser($actor)->authorize('view', $privacyRequest);
+
         $member = $privacyRequest->member;
         $eventBookings = collect();
         if ($member) {
@@ -160,6 +162,7 @@ class PrivacyOfficerController extends Controller
     {
         $actor = $this->getActor();
         $privacyRequest = PrivacyRequest::findOrFail($id);
+        Gate::forUser($actor)->authorize('review', $privacyRequest);
 
         $request->validate([
             'method' => 'required|string|max:100',
@@ -266,6 +269,7 @@ class PrivacyOfficerController extends Controller
     {
         $actor = $this->getActor();
         $privacyRequest = PrivacyRequest::findOrFail($id);
+        Gate::forUser($actor)->authorize('approve', $privacyRequest);
 
         $request->validate([
             'approval_type' => 'required|string',
@@ -342,6 +346,7 @@ class PrivacyOfficerController extends Controller
     {
         $actor = $this->getActor();
         $privacyRequest = PrivacyRequest::findOrFail($id);
+        Gate::forUser($actor)->authorize('fulfil', $privacyRequest);
 
         $request->validate([
             'outcome'           => 'required|in:completed,partially_fulfilled',

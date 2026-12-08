@@ -115,10 +115,15 @@ class MemberApiController extends Controller
             }
         }
 
-        // Generate cryptographically signed API Bearer Token (HMAC SHA-256)
-        $timestamp = time();
-        $signature = hash_hmac('sha256', "{$member->id}:{$member->guid}:{$timestamp}", config('app.key'));
-        $token = base64_encode("{$member->id}:{$member->guid}:{$timestamp}:{$signature}");
+        // Issue revocable Sanctum Personal Access Token (fallback to signed HMAC if tokens table absent)
+        $expiresAt = now()->addDays(7);
+        if (\Illuminate\Support\Facades\Schema::hasTable('personal_access_tokens')) {
+            $token = $member->createToken('mobile-api', ['member:access'], $expiresAt)->plainTextToken;
+        } else {
+            $timestamp = time();
+            $signature = hash_hmac('sha256', "{$member->id}:{$member->guid}:{$timestamp}", config('app.key'));
+            $token = base64_encode("{$member->id}:{$member->guid}:{$timestamp}:{$signature}");
+        }
 
         return response()->json([
             'success' => true,
@@ -126,6 +131,7 @@ class MemberApiController extends Controller
             'data' => [
                 'token' => $token,
                 'token_type' => 'Bearer',
+                'expires_at' => $expiresAt->toIso8601String(),
                 'member' => [
                     'id' => $member->id,
                     'guid' => $member->guid,
@@ -368,6 +374,32 @@ class MemberApiController extends Controller
     }
 
     /**
+     * Revoke current Mobile API access token (SEC-004)
+     */
+    public function logout(Request $request)
+    {
+        $header = $request->header('Authorization');
+        if ($header && str_starts_with($header, 'Bearer ')) {
+            $token = trim(substr($header, 7));
+            if ($token !== '') {
+                if (str_contains($token, '|') && \Illuminate\Support\Facades\Schema::hasTable('personal_access_tokens')) {
+                    $pat = \Laravel\Sanctum\PersonalAccessToken::findToken($token);
+                    if ($pat && $pat->tokenable_type === Member::class) {
+                        $pat->delete();
+                    }
+                } else {
+                    \Illuminate\Support\Facades\Cache::put('revoked_api_token:' . hash('sha256', $token), true, 7 * 86400);
+                }
+            }
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Logged out and token revoked.',
+        ]);
+    }
+
+    /**
      * Helper to authenticate member strictly from Authorization Bearer header
      */
     private function getAuthMember(Request $request): ?Member
@@ -382,6 +414,20 @@ class MemberApiController extends Controller
             return null;
         }
 
+        // 1. Sanctum Personal Access Token (primary revocable token mechanism)
+        if (str_contains($token, '|') && \Illuminate\Support\Facades\Schema::hasTable('personal_access_tokens')) {
+            $pat = \Laravel\Sanctum\PersonalAccessToken::findToken($token);
+            if ($pat && $pat->tokenable_type === Member::class) {
+                if ($pat->expires_at && $pat->expires_at->isPast()) {
+                    return null;
+                }
+                $pat->forceFill(['last_used_at' => now()])->save();
+                return $pat->tokenable;
+            }
+            return null;
+        }
+
+        // 2. Cryptographic HMAC-SHA256 Signed Token (strictly signed, 7-day expiry, zero unsigned fallback)
         $decoded = base64_decode($token, true);
         if (!$decoded || !str_contains($decoded, ':')) {
             return null;

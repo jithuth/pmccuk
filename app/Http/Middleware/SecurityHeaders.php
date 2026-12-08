@@ -34,16 +34,19 @@ class SecurityHeaders
             $response->headers->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
         }
         
-        // Restrict where scripts/styles/images can be loaded from
-        // Allows self and https: to ensure assets load properly across domain variants (www/non-www)
-        $csp = "default-src 'self' https: data: blob:; " .
-               "script-src 'self' 'unsafe-inline' 'unsafe-eval' https: blob:; " .
-               "script-src-elem 'self' 'unsafe-inline' 'unsafe-eval' https: blob:; " .
-               "style-src 'self' 'unsafe-inline' https:; " .
-               "style-src-elem 'self' 'unsafe-inline' https:; " .
-               "font-src 'self' data: https:; " .
+        // SEC-007: Tightened Content Security Policy (explicit trusted CDN allowlist)
+        $csp = "default-src 'self' data: blob:; " .
+               "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://code.jquery.com https://unpkg.com https://cdn.tailwindcss.com; " .
+               "script-src-elem 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://code.jquery.com https://unpkg.com https://cdn.tailwindcss.com; " .
+               "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://fonts.googleapis.com https://cdn.tailwindcss.com; " .
+               "style-src-elem 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://fonts.googleapis.com https://cdn.tailwindcss.com; " .
+               "font-src 'self' data: https://cdnjs.cloudflare.com https://fonts.gstatic.com https://cdn.jsdelivr.net; " .
                "img-src 'self' data: https: blob:; " .
                "frame-src 'self' https:; " .
+               "frame-ancestors 'self'; " .
+               "object-src 'none'; " .
+               "base-uri 'self'; " .
+               "form-action 'self'; " .
                "connect-src 'self' https:;";
         
         $response->headers->set('Content-Security-Policy', $csp);
