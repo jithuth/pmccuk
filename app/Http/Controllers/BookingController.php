@@ -164,10 +164,9 @@ class BookingController extends Controller
         } catch (\Exception $e) {
             \Illuminate\Support\Facades\Log::error("Mail Failure: " . $e->getMessage());
             return response()->json([
-                'success' => false, 
-                'message' => 'Mail delivery failed. Please check your SMTP settings.',
-                'debug' => $e->getMessage()
-            ]);
+                'success' => false,
+                'message' => 'Unable to send verification email at this time. Please try again later.'
+            ], 500);
         }
     }
 

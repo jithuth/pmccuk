@@ -19,10 +19,11 @@ class WhatsAppWebhookController extends Controller
      */
     public function handle(Request $request)
     {
-        // 1. Verify Authorization Bearer Key
+        // 1. Verify Authorization Bearer Key (constant-time comparison)
         $authHeader = $request->header('Authorization', '');
         $token = trim(str_replace('Bearer ', '', $authHeader));
-        if ($token !== OpenWaService::getApiKey()) {
+        $expectedKey = OpenWaService::getApiKey();
+        if ($expectedKey === '' || $token === '' || !hash_equals($expectedKey, $token)) {
             return response()->json(['error' => 'Unauthorized: Invalid token'], 401);
         }
 

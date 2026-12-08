@@ -136,16 +136,25 @@ class AdminAuthController extends Controller
         }
 
         try {
-            $parts = explode('base64,', $base64Data);
+            // SEC-012: Strictly validate data URI image prefix and decoded size (max 2MB) + MIME
+            if (!preg_match('/^data:image\/(jpeg|jpg|png|webp);base64,/i', $base64Data)) {
+                return null;
+            }
+            $parts = explode('base64,', $base64Data, 2);
             $data = $parts[1] ?? null;
-            if (!$data) return null;
+            if (!$data || strlen($data) > 3 * 1024 * 1024) return null;
 
-            $decoded = base64_decode($data);
-            if (!$decoded) return null;
+            $decoded = base64_decode($data, true);
+            if ($decoded === false || strlen($decoded) > 2 * 1024 * 1024) return null;
 
-            $tempFile = storage_path('app/temp_snapshot_' . uniqid() . '.jpg');
+            $finfo = new \finfo(FILEINFO_MIME_TYPE);
+            $mime = $finfo->buffer($decoded);
+            if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp'], true)) {
+                return null;
+            }
+
+            $tempFile = storage_path('app/temp_snapshot_' . bin2hex(random_bytes(8)) . '.jpg');
             file_put_contents($tempFile, $decoded);
-            \Illuminate\Support\Facades\Log::info("Admin login: Saved webcam snapshot temp file (" . strlen($decoded) . " bytes) at {$tempFile}");
             return $tempFile;
         } catch (\Exception $e) {
             \Illuminate\Support\Facades\Log::error("Admin login: Error saving temp snapshot - " . $e->getMessage());

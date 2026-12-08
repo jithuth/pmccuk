@@ -95,6 +95,26 @@ class MemberApiController extends Controller
             ], 401);
         }
 
+        // SEC-004: Enforce member TOTP MFA if enabled on the account
+        if (!empty($member->two_factor_enabled)) {
+            $totpCode = trim((string) $request->input('totp_code', ''));
+            if ($totpCode === '') {
+                return response()->json([
+                    'success' => false,
+                    'mfa_required' => true,
+                    'message' => 'Two-factor authentication code is required.'
+                ], 403);
+            }
+            $mfaService = app(\App\Services\Auth\MfaService::class);
+            if (!$mfaService->verifyTotp($member, 'member', $totpCode, $request)) {
+                return response()->json([
+                    'success' => false,
+                    'mfa_required' => true,
+                    'message' => 'Invalid two-factor authentication code.'
+                ], 401);
+            }
+        }
+
         // Generate cryptographically signed API Bearer Token (HMAC SHA-256)
         $timestamp = time();
         $signature = hash_hmac('sha256', "{$member->id}:{$member->guid}:{$timestamp}", config('app.key'));
@@ -275,10 +295,22 @@ class MemberApiController extends Controller
             ->orderBy('created_at', 'desc')
             ->get();
 
-        $eventPurchases = EventBooking::where('email', $member->email)
-            ->orWhere('membership_no', $member->membership_id_assigned)
-            ->orderBy('id', 'desc')
-            ->get();
+        // SEC-006: Guard against null or empty identifier fields
+        $eventPurchases = collect();
+        if (!empty($member->email) || !empty($member->membership_id_assigned)) {
+            $eventPurchases = EventBooking::where(function ($q) use ($member) {
+                if (!empty($member->email)) {
+                    $q->where('email', $member->email);
+                }
+                if (!empty($member->membership_id_assigned)) {
+                    if (!empty($member->email)) {
+                        $q->orWhere('membership_no', $member->membership_id_assigned);
+                    } else {
+                        $q->where('membership_no', $member->membership_id_assigned);
+                    }
+                }
+            })->orderBy('id', 'desc')->get();
+        }
 
         $transactions = [];
 
@@ -336,24 +368,21 @@ class MemberApiController extends Controller
     }
 
     /**
-     * Helper to authenticate member from Bearer token or Query token
+     * Helper to authenticate member strictly from Authorization Bearer header
      */
     private function getAuthMember(Request $request): ?Member
     {
         $header = $request->header('Authorization');
-        $token = null;
-
-        if ($header && str_starts_with($header, 'Bearer ')) {
-            $token = substr($header, 7);
-        } elseif ($request->has('token')) {
-            $token = $request->query('token');
-        }
-
-        if (!$token) {
+        if (!$header || !str_starts_with($header, 'Bearer ')) {
             return null;
         }
 
-        $decoded = base64_decode($token);
+        $token = trim(substr($header, 7));
+        if ($token === '' || \Illuminate\Support\Facades\Cache::has('revoked_api_token:' . hash('sha256', $token))) {
+            return null;
+        }
+
+        $decoded = base64_decode($token, true);
         if (!$decoded || !str_contains($decoded, ':')) {
             return null;
         }
@@ -364,26 +393,18 @@ class MemberApiController extends Controller
         $timestamp = $parts[2] ?? null;
         $signature = $parts[3] ?? null;
 
-        if (!$memberId || !$guid) {
+        if (!$memberId || !$guid || !$signature || !$timestamp) {
             return null;
         }
 
-        // Cryptographic HMAC Verification
-        if ($signature && $timestamp) {
-            $expectedSignature = hash_hmac('sha256', "{$memberId}:{$guid}:{$timestamp}", config('app.key'));
-            if (!hash_equals($expectedSignature, $signature)) {
-                return null;
-            }
-            // Check max validity (60 days)
-            if (abs(time() - (int)$timestamp) > (60 * 86400)) {
-                return null;
-            }
-        } elseif ($timestamp) {
-            // Legacy token grace period: only accept if generated within the last 2 hours
-            if (abs(time() - (int)$timestamp) > 7200) {
-                return null;
-            }
-        } else {
+        // SEC-001: Strict Cryptographic HMAC-SHA256 Verification (no unsigned fallback)
+        $expectedSignature = hash_hmac('sha256', "{$memberId}:{$guid}:{$timestamp}", config('app.key'));
+        if (!hash_equals($expectedSignature, $signature)) {
+            return null;
+        }
+
+        // SEC-004: Enforce 7-day token lifetime
+        if (abs(time() - (int) $timestamp) > (7 * 86400)) {
             return null;
         }
 

@@ -204,7 +204,7 @@ class MemberAuthController extends Controller
                 guard: 'member',
                 request: $request
             );
-            return back()->withErrors(['login' => 'No membership found matching the provided details.'])->withInput();
+            return back()->withErrors(['login' => 'The provided credentials do not match our records.'])->withInput();
         }
 
         if (!$member->password || !Hash::check($request->password, $member->password)) {
@@ -219,7 +219,7 @@ class MemberAuthController extends Controller
                 guard: 'member',
                 request: $request
             );
-            return back()->withErrors(['password' => 'The password provided is incorrect.'])->withInput();
+            return back()->withErrors(['login' => 'The provided credentials do not match our records.'])->withInput();
         }
 
         // Check MFA

@@ -100,7 +100,7 @@ class WebApplicationFirewall
                     }
 
                     // Auto-ban malicious IP: permanently add to waf_ip_blocklist and flush cache
-                    if ($ip && !in_array($ip, ['127.0.0.1', '::1', '141.136.39.186'])) {
+                    if ($ip && !in_array($ip, ['127.0.0.1', '::1'], true)) {
                         try {
                             $blockSetting = Setting::where('setting_key', 'waf_ip_blocklist')->first();
                             $existingStr = $blockSetting ? $blockSetting->setting_value : '';

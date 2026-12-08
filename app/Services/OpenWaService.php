@@ -64,11 +64,11 @@ class OpenWaService
     }
 
     /**
-     * Get Bearer API Key
+     * Get Bearer API Key (fail closed if not configured)
      */
     public static function getApiKey(): string
     {
-        return (string) self::getSetting('whatsapp_api_key', 'pmcc_wa_sec_key_2026_x9');
+        return trim((string) self::getSetting('whatsapp_api_key', ''));
     }
 
     /**

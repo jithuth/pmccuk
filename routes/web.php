@@ -261,7 +261,6 @@ Route::prefix('member')->name('member.')->group(function () {
     Route::post('/login/otp/verify', [MemberAuthController::class, 'verifyOtp'])->name('login.otp.verify')->middleware('guest:member', 'throttle:15,1');
     Route::get('/mfa/challenge', [MemberAuthController::class, 'showMfaChallenge'])->name('mfa.challenge');
     Route::post('/mfa/verify', [MemberAuthController::class, 'verifyMfaChallenge'])->name('mfa.verify');
-    Route::get('/logout', [MemberAuthController::class, 'logout'])->name('logout.get');
     Route::post('/logout', [MemberAuthController::class, 'logout'])->name('logout')->middleware('auth:member');
 
     // ── Member Security Centre ──

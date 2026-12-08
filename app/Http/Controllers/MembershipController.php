@@ -134,11 +134,15 @@ class MembershipController extends Controller
 
         Session::forget(['renewal_otp_hash', 'renewal_otp_time', 'renewal_otp_attempts']);
 
-        // Success - Fetch member data
-        $id = strtoupper(trim($storedNo));
+        // SEC-002: Bind verified membership number to server-side session
+        $id = strtoupper(trim((string) $storedNo));
         if ($id && !str_starts_with($id, 'PMCC-')) {
             $id = 'PMCC-' . $id;
         }
+        Session::put('renewal_otp_verified_no', $id);
+        Session::put('renewal_otp_verified_at', time());
+
+        // Success - Fetch member data
         $member = Member::where('membership_id_assigned', $id)->first();
         if (!$member) {
             return response()->json(['success' => false, 'message' => 'Member data lost. Please restart.']);
@@ -198,6 +202,14 @@ class MembershipController extends Controller
             if ($prev_no && !str_starts_with($prev_no, 'PMCC-')) {
                 $prev_no = 'PMCC-' . $prev_no;
             }
+
+            // SEC-002: Enforce session-bound OTP ownership verification for renewals
+            $verifiedNo = Session::get('renewal_otp_verified_no');
+            $verifiedAt = (int) Session::get('renewal_otp_verified_at', 0);
+            if (!$verifiedNo || $verifiedNo !== $prev_no || (time() - $verifiedAt) > 1800) {
+                return back()->with('error', 'OTP ownership verification expired or missing for this membership number. Please verify OTP again.')->withInput();
+            }
+            Session::forget(['renewal_otp_verified_no', 'renewal_otp_verified_at']);
             $existing_member = Member::where('membership_id_assigned', $prev_no)->first();
             if (!$existing_member) {
                 return redirect()->back()->withInput()->withErrors(['prev_membership_no' => 'Membership record not found for ' . $prev_no]);
@@ -233,13 +245,8 @@ class MembershipController extends Controller
                 $renewal = \App\Models\RenewalRequest::create($renewalData);
             } catch (\Illuminate\Database\QueryException $e) {
                 if (str_contains($e->getMessage(), 'membership_type') || str_contains($e->getMessage(), '1265')) {
-                    try {
-                        \Illuminate\Support\Facades\DB::statement("ALTER TABLE `renewal_requests` MODIFY `membership_type` TEXT NULL");
-                        $renewal = \App\Models\RenewalRequest::create($renewalData);
-                    } catch (\Throwable $e2) {
-                        $renewalData['membership_type'] = in_array($request->input('membership_type'), ['Family', 'Single']) ? $request->input('membership_type') : 'Single';
-                        $renewal = \App\Models\RenewalRequest::create($renewalData);
-                    }
+                    $renewalData['membership_type'] = in_array($request->input('membership_type'), ['Family', 'Single']) ? $request->input('membership_type') : 'Single';
+                    $renewal = \App\Models\RenewalRequest::create($renewalData);
                 } else {
                     throw $e;
                 }
@@ -290,13 +297,8 @@ class MembershipController extends Controller
                 $member = Member::create($memberData);
             } catch (\Illuminate\Database\QueryException $e) {
                 if (str_contains($e->getMessage(), 'membership_type') || str_contains($e->getMessage(), '1265')) {
-                    try {
-                        \Illuminate\Support\Facades\DB::statement("ALTER TABLE `members` MODIFY `membership_type` TEXT NULL, MODIFY `marital_status` TEXT NULL");
-                        $member = Member::create($memberData);
-                    } catch (\Throwable $e2) {
-                        $memberData['membership_type'] = in_array($request->input('membership_type'), ['Family', 'Single']) ? $request->input('membership_type') : 'Single';
-                        $member = Member::create($memberData);
-                    }
+                    $memberData['membership_type'] = in_array($request->input('membership_type'), ['Family', 'Single']) ? $request->input('membership_type') : 'Single';
+                    $member = Member::create($memberData);
                 } else {
                     throw $e;
                 }
@@ -393,16 +395,8 @@ class MembershipController extends Controller
         try {
             \App\Models\StudentRequest::create($studentData);
         } catch (\Illuminate\Database\QueryException $e) {
-            if (str_contains($e->getMessage(), '1054') || str_contains($e->getMessage(), 'full_name')) {
-                try {
-                    \Illuminate\Support\Facades\DB::statement("ALTER TABLE `student_requests` ADD COLUMN `full_name` TEXT NULL, ADD COLUMN `email` TEXT NULL, ADD COLUMN `phone` TEXT NULL, ADD COLUMN `university` TEXT NULL, ADD COLUMN `study_year` TEXT NULL, ADD COLUMN `status` VARCHAR(50) DEFAULT 'pending'");
-                    \App\Models\StudentRequest::create($studentData);
-                } catch (\Throwable $e2) {
-                    throw $e;
-                }
-            } else {
-                throw $e;
-            }
+            // SEC-009: Runtime ALTER TABLE removed; schema changes must use Laravel migrations.
+            throw $e;
         }
 
         try {
