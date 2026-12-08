@@ -193,9 +193,12 @@
                     <a href="{{ route('member.security.index') }}" class="hover:text-accent transition flex items-center">
                         <i class="fas fa-shield-alt mr-1.5 text-accent"></i>Security & MFA
                     </a>
-                    <a href="{{ route('member.logout.get') }}" class="hover:text-red-300 transition flex items-center text-red-200">
-                        <i class="fas fa-sign-out-alt mr-1"></i>Logout
-                    </a>
+                    <form method="POST" action="{{ route('member.logout') }}" class="inline m-0 p-0">
+                        @csrf
+                        <button type="submit" class="hover:text-red-300 transition flex items-center text-red-200 bg-transparent border-0 p-0 cursor-pointer">
+                            <i class="fas fa-sign-out-alt mr-1"></i>Logout
+                        </button>
+                    </form>
                 @else
                     <a href="{{ route('member.login') }}" class="hover:text-accent transition flex items-center">
                         <i class="fas fa-user-shield mr-1.5 text-accent"></i>Member Portal

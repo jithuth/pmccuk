@@ -23,6 +23,7 @@ class PrivacyRequestPolicy
             }
 
             return $actor->hasPermission('privacy.requests.review')
+                || $actor->isReviewer()
                 || $actor->isPrivacyOfficer()
                 || $actor->isSuperAdmin();
         }
@@ -53,6 +54,7 @@ class PrivacyRequestPolicy
             }
 
             return $actor->hasPermission('privacy.requests.review')
+                || $actor->isReviewer()
                 || $actor->isPrivacyOfficer()
                 || $actor->isSuperAdmin();
         }
@@ -73,6 +75,7 @@ class PrivacyRequestPolicy
             }
 
             return $actor->hasPermission('privacy.requests.approve')
+                || $actor->isReviewer()
                 || $actor->isPrivacyOfficer()
                 || $actor->isSuperAdmin();
         }

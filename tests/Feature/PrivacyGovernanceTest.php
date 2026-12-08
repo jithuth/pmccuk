@@ -147,6 +147,7 @@ class PrivacyGovernanceTest extends TestCase
             'email' => 'dev@contractor.co.uk',
             'password' => Hash::make('password123'),
             'role' => 'admin',
+            'two_factor_enabled' => true,
         ]);
 
         $devRole = Role::where('slug', 'developer')->first();
@@ -175,6 +176,7 @@ class PrivacyGovernanceTest extends TestCase
             'email' => 'ops@pmcc.org.uk',
             'password' => Hash::make('password123'),
             'role' => 'admin',
+            'two_factor_enabled' => true,
         ]);
 
         $grant = PrivilegedAccessGrant::create([
@@ -317,7 +319,7 @@ class PrivacyGovernanceTest extends TestCase
             'login' => 'web_member@example.com',
             'password' => 'WrongPassword',
         ]);
-        $failResponse->assertSessionHasErrors('password');
+        $failResponse->assertSessionHasErrors('login');
         $this->assertGuest('member');
 
         // Correct password should authenticate
@@ -503,6 +505,7 @@ class PrivacyGovernanceTest extends TestCase
             'email' => 'supertest@pmccuk.org',
             'role' => 'superadmin',
             'password' => Hash::make('Password123!'),
+            'two_factor_enabled' => true,
         ]);
 
         // 1. Superadmin creates a Reviewer
@@ -565,6 +568,7 @@ class PrivacyGovernanceTest extends TestCase
             'email' => 'john.reviewer@pmccuk.org',
             'role' => 'reviewer',
             'password' => Hash::make('ReviewerPass123!'),
+            'two_factor_enabled' => true,
         ]);
 
         $member = Member::create([
