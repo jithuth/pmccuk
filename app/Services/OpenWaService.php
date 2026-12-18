@@ -897,13 +897,22 @@ class OpenWaService
      */
     public static function sendFile(string $phone, string $filePathOrBase64, string $filename, ?string $caption = null, string $mimetype = 'application/pdf'): bool
     {
+        $res = self::sendFileWithResult($phone, $filePathOrBase64, $filename, $caption, $mimetype);
+        return (bool) ($res['success'] ?? false);
+    }
+
+    /**
+     * Send File / Media / PDF and return structured result with WhatsApp messageId
+     */
+    public static function sendFileWithResult(string $phone, string $filePathOrBase64, string $filename, ?string $caption = null, string $mimetype = 'application/pdf'): array
+    {
         if (!self::isEnabled()) {
-            return false;
+            return ['success' => false, 'message_id' => null, 'error' => 'WhatsApp is disabled'];
         }
 
         $formatted = self::formatPhone($phone);
         if (!$formatted) {
-            return false;
+            return ['success' => false, 'message_id' => null, 'error' => 'Invalid phone number'];
         }
 
         $base64 = $filePathOrBase64;
@@ -911,7 +920,7 @@ class OpenWaService
             $fileData = file_get_contents($filePathOrBase64);
             if ($fileData === false) {
                 Log::error("[WhatsApp] Cannot read file at {$filePathOrBase64}");
-                return false;
+                return ['success' => false, 'message_id' => null, 'error' => 'File unreadable'];
             }
             $base64 = base64_encode($fileData);
         }
@@ -928,15 +937,16 @@ class OpenWaService
                 ]);
 
             if ($response->successful()) {
-                Log::info("[WhatsApp] File {$filename} sent to {$formatted}");
-                return true;
+                $messageId = $response->json('messageId');
+                Log::info("[WhatsApp] File {$filename} sent to {$formatted}" . ($messageId ? " (ID: {$messageId})" : ''));
+                return ['success' => true, 'message_id' => $messageId, 'error' => null];
             }
 
             Log::error("[WhatsApp] Failed to send file to {$formatted}: " . $response->body());
-            return false;
+            return ['success' => false, 'message_id' => null, 'error' => $response->json('error') ?? $response->body()];
         } catch (\Throwable $e) {
             Log::error("[WhatsApp] Exception sending file to {$formatted}: " . $e->getMessage());
-            return false;
+            return ['success' => false, 'message_id' => null, 'error' => $e->getMessage()];
         }
     }
 
@@ -945,13 +955,22 @@ class OpenWaService
      */
     public static function sendContact(string $phone, string $contactName, string $contactPhone, ?string $role = null): bool
     {
+        $res = self::sendContactWithResult($phone, $contactName, $contactPhone, $role);
+        return (bool) ($res['success'] ?? false);
+    }
+
+    /**
+     * Send Contact Card (vCard) and return structured result with WhatsApp messageId
+     */
+    public static function sendContactWithResult(string $phone, string $contactName, string $contactPhone, ?string $role = null): array
+    {
         if (!self::isEnabled()) {
-            return false;
+            return ['success' => false, 'message_id' => null, 'error' => 'WhatsApp is disabled'];
         }
 
         $formatted = self::formatPhone($phone);
         if (!$formatted) {
-            return false;
+            return ['success' => false, 'message_id' => null, 'error' => 'Invalid phone number'];
         }
 
         try {
@@ -965,15 +984,16 @@ class OpenWaService
                 ]);
 
             if ($response->successful()) {
+                $messageId = $response->json('messageId');
                 Log::info("[WhatsApp] Contact {$contactName} ({$contactPhone}) sent to {$formatted}");
-                return true;
+                return ['success' => true, 'message_id' => $messageId, 'error' => null];
             }
 
             Log::error("[WhatsApp] Failed to send contact to {$formatted}: " . $response->body());
-            return false;
+            return ['success' => false, 'message_id' => null, 'error' => $response->json('error') ?? $response->body()];
         } catch (\Throwable $e) {
             Log::error("[WhatsApp] Exception sending contact to {$formatted}: " . $e->getMessage());
-            return false;
+            return ['success' => false, 'message_id' => null, 'error' => $e->getMessage()];
         }
     }
 
@@ -1014,22 +1034,33 @@ class OpenWaService
         }
 
         // Send main text message and capture message ID for audit & revocation
+        $messageIds = [];
         $textRes = self::sendTextMessage($formatted, $body);
         $msgId = is_array($textRes) ? ($textRes['messageId'] ?? null) : null;
         $mainOk = is_array($textRes) ? ($textRes['success'] ?? false) : false;
+        if ($msgId) {
+            $messageIds[] = $msgId;
+        }
 
         // 2. Dispatch multiple images
         $images = $attachments['images'] ?? [];
+        $mediaSentOk = false;
         if (!empty($images) && is_array($images)) {
             foreach ($images as $img) {
                 if (!is_array($img)) continue;
                 usleep(350000); // 350ms delay
                 $absPath = $img['path'] ?? null;
                 if ($absPath && file_exists($absPath)) {
-                    $caption = $img['caption'] ?? null;
+                    $caption = !empty($img['caption']) ? self::personalizeMessage((string) $img['caption'], $recipientName, $formatted, $membershipId) : null;
                     $mime = $img['mimetype'] ?? 'image/jpeg';
                     $name = $img['name'] ?? 'broadcast_image.jpg';
-                    self::sendFile($formatted, $absPath, $name, $caption, $mime);
+                    $imgRes = self::sendFileWithResult($formatted, $absPath, $name, $caption, $mime);
+                    if (!empty($imgRes['success'])) {
+                        $mediaSentOk = true;
+                        if (!empty($imgRes['message_id'])) {
+                            $messageIds[] = $imgRes['message_id'];
+                        }
+                    }
                 }
             }
         }
@@ -1042,10 +1073,16 @@ class OpenWaService
                 usleep(350000); // 350ms delay
                 $absPath = $doc['path'] ?? null;
                 if ($absPath && file_exists($absPath)) {
-                    $caption = $doc['caption'] ?? null;
+                    $caption = !empty($doc['caption']) ? self::personalizeMessage((string) $doc['caption'], $recipientName, $formatted, $membershipId) : null;
                     $mime = $doc['mimetype'] ?? 'application/pdf';
                     $name = $doc['name'] ?? 'document.pdf';
-                    self::sendFile($formatted, $absPath, $name, $caption, $mime);
+                    $docRes = self::sendFileWithResult($formatted, $absPath, $name, $caption, $mime);
+                    if (!empty($docRes['success'])) {
+                        $mediaSentOk = true;
+                        if (!empty($docRes['message_id'])) {
+                            $messageIds[] = $docRes['message_id'];
+                        }
+                    }
                 }
             }
         }
@@ -1060,14 +1097,21 @@ class OpenWaService
                 $cPhone = $contact['phone'] ?? null;
                 $cRole = $contact['role'] ?? 'Executive Committee';
                 if ($cPhone) {
-                    self::sendContact($formatted, $cName, $cPhone, $cRole);
+                    $cRes = self::sendContactWithResult($formatted, $cName, $cPhone, $cRole);
+                    if (!empty($cRes['success'])) {
+                        $mediaSentOk = true;
+                        if (!empty($cRes['message_id'])) {
+                            $messageIds[] = $cRes['message_id'];
+                        }
+                    }
                 }
             }
         }
 
         return [
-            'success' => $mainOk || !empty($images) || !empty($docs) || !empty($contacts),
+            'success' => $mainOk || $mediaSentOk,
             'message_id' => $msgId,
+            'message_ids' => array_values(array_unique($messageIds)),
             'error' => $textRes['error'] ?? null
         ];
     }

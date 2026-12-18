@@ -796,7 +796,12 @@
                     </p>
                 </div>
 
-                <div class="d-flex align-items-center gap-2">
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <a href="{{ route('admin.whatsapp.festive.index') }}"
+                        class="btn btn-sm btn-success text-white rounded-pill px-3.5 py-2 text-xs fw-bold d-inline-flex align-items-center gap-1.5 shadow-sm">
+                        <i class="fas fa-gift text-warning"></i>
+                        <span>Festive Click-to-Send</span>
+                    </a>
                     <button type="button"
                         class="btn btn-sm btn-warning text-dark rounded-pill px-3.5 py-2 text-xs fw-bold d-inline-flex align-items-center gap-1.5 shadow-sm"
                         onclick="openTemplateBuilderModal(event)">

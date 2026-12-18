@@ -769,10 +769,12 @@ class WhatsAppController extends Controller
 
             $isOk = is_array($res) ? ($res['success'] ?? false) : (bool)$res;
             $msgId = is_array($res) ? ($res['message_id'] ?? null) : null;
+            $msgIds = is_array($res) && !empty($res['message_ids']) ? $res['message_ids'] : ($msgId ? [$msgId] : []);
 
             if ($isOk) {
                 $recipients[$idx]['status'] = 'sent';
                 $recipients[$idx]['message_id'] = $msgId;
+                $recipients[$idx]['message_ids'] = $msgIds;
                 $recipients[$idx]['sent_at'] = Carbon::now()->toDateTimeString();
                 $recipients[$idx]['error'] = null;
                 $batchResults[] = [
@@ -995,12 +997,19 @@ class WhatsAppController extends Controller
         $itemsToRevoke = [];
         $indicesToRevoke = [];
         foreach ($recipients as $idx => $r) {
-            if (($r['status'] ?? '') === 'sent' && !empty($r['message_id']) && !empty($r['phone'])) {
-                $itemsToRevoke[] = [
-                    'to' => $r['phone'],
-                    'messageId' => $r['message_id']
-                ];
-                $indicesToRevoke[] = $idx;
+            if (($r['status'] ?? '') === 'sent' && !empty($r['phone'])) {
+                $ids = !empty($r['message_ids']) && is_array($r['message_ids'])
+                    ? $r['message_ids']
+                    : (!empty($r['message_id']) ? [$r['message_id']] : []);
+                if (!empty($ids)) {
+                    foreach ($ids as $mid) {
+                        $itemsToRevoke[] = [
+                            'to' => $r['phone'],
+                            'messageId' => $mid
+                        ];
+                    }
+                    $indicesToRevoke[] = $idx;
+                }
             }
         }
 
@@ -1048,15 +1057,18 @@ class WhatsAppController extends Controller
 
         $r = $recipients[$index];
         $phone = $r['phone'] ?? null;
-        $msgId = $r['message_id'] ?? null;
+        $ids = !empty($r['message_ids']) && is_array($r['message_ids'])
+            ? $r['message_ids']
+            : (!empty($r['message_id']) ? [$r['message_id']] : []);
 
-        if (!$phone || !$msgId) {
+        if (!$phone || empty($ids)) {
             return response()->json(['success' => false, 'message' => 'This message does not have a recorded WhatsApp Message ID to revoke.'], 422);
         }
 
-        $res = OpenWaService::revokeMessage($phone, $msgId);
+        $items = array_map(fn($mid) => ['to' => $phone, 'messageId' => $mid], $ids);
+        $res = OpenWaService::revokeMessagesBulk($items);
 
-        if ($res['success']) {
+        if (!empty($res['success'])) {
             $recipients[$index]['status'] = 'revoked';
             $recipients[$index]['revoked_at'] = Carbon::now()->toDateTimeString();
             $broadcast->recipients_data = $recipients;
@@ -1064,7 +1076,7 @@ class WhatsAppController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => "Message for {$r['name']} revoked successfully from WhatsApp."
+                'message' => "Message and all attachments for {$r['name']} revoked successfully from WhatsApp."
             ]);
         }
 
@@ -1346,5 +1358,503 @@ class WhatsAppController extends Controller
             'compiled_preview' => $mock->compileFullWhatsAppMessage($variables),
             'raw_preview' => $mock->compileFullWhatsAppMessage([])
         ]);
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // DEDICATED FESTIVAL & CELEBRATION CLICK-TO-SEND INVITATION CONSOLE
+    // ────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Render the dedicated Festival & Celebration WhatsApp Invitations console
+     */
+    public function festiveInvites(Request $request)
+    {
+        $status = OpenWaService::getStatus();
+        $templates = WhatsAppTemplate::orderBy('is_system', 'desc')->orderBy('name', 'asc')->get();
+
+        $campaigns = WhatsAppScheduledBroadcast::where('audience', 'festive_manual')
+            ->orderBy('created_at', 'desc')
+            ->take(25)
+            ->get();
+
+        $selectedId = $request->query('campaign');
+        $activeCampaign = null;
+        if ($selectedId) {
+            $activeCampaign = WhatsAppScheduledBroadcast::where('audience', 'festive_manual')->find($selectedId);
+        }
+        if (!$activeCampaign && $campaigns->isNotEmpty()) {
+            $activeCampaign = $campaigns->first();
+        }
+
+        $source = $request->query('source', $activeCampaign ? ($activeCampaign->attachments['source'] ?? 'members') : 'members');
+        if ($activeCampaign) {
+            $activeCampaign = $this->syncFestiveCampaignRecipients($activeCampaign, $source);
+        }
+
+        $directoryMembers = $activeCampaign
+            ? ($activeCampaign->recipients_data ?: [])
+            : $this->buildFestiveRecipientsList($source);
+
+        return view('admin.whatsapp.festive_invites', compact(
+            'status',
+            'templates',
+            'campaigns',
+            'activeCampaign',
+            'directoryMembers',
+            'source'
+        ));
+    }
+
+    /**
+     * Create or update a persistent Festival & Celebration campaign
+     */
+    public function saveFestiveCampaign(Request $request)
+    {
+        $request->validate([
+            'campaign_id' => 'nullable|integer',
+            'title' => 'required|string|max:180',
+            'message' => 'required|string|max:4000',
+            'source' => 'nullable|string|in:members,attendees,students,executives',
+            'images.*' => 'nullable|file|mimes:jpeg,jpg,png,webp,gif|max:10240',
+            'documents.*' => 'nullable|file|mimes:pdf,doc,docx|max:25600',
+            'urls' => 'nullable|string',
+        ]);
+
+        $campaignId = $request->input('campaign_id');
+        $source = $request->input('source', 'members');
+        $campaign = $campaignId
+            ? WhatsAppScheduledBroadcast::where('audience', 'festive_manual')->findOrFail($campaignId)
+            : null;
+
+        $attachments = $campaign ? ($campaign->attachments ?: []) : [];
+        $attachments['source'] = $source;
+
+        $storageDir = storage_path('app/public/whatsapp_broadcasts');
+        if (!file_exists($storageDir)) {
+            @mkdir($storageDir, 0775, true);
+        }
+
+        // Preserve existing attachments unless removed or replaced
+        $images = isset($attachments['images']) && is_array($attachments['images']) ? $attachments['images'] : [];
+        if ($request->boolean('clear_images')) {
+            $images = [];
+        }
+        if ($request->hasFile('images')) {
+            $caption = trim((string) $request->input('image_caption', ''));
+            foreach ($request->file('images') as $file) {
+                $safeName = time() . '_' . Str::random(8) . '.' . $file->getClientOriginalExtension();
+                $file->move($storageDir, $safeName);
+                $images[] = [
+                    'path' => $storageDir . DIRECTORY_SEPARATOR . $safeName,
+                    'url' => asset('storage/whatsapp_broadcasts/' . $safeName),
+                    'name' => $file->getClientOriginalName(),
+                    'mimetype' => $file->getClientMimeType(),
+                    'caption' => $caption !== '' ? $caption : null,
+                ];
+            }
+        }
+        $attachments['images'] = $images;
+
+        $docs = isset($attachments['documents']) && is_array($attachments['documents']) ? $attachments['documents'] : [];
+        if ($request->boolean('clear_documents')) {
+            $docs = [];
+        }
+        if ($request->hasFile('documents')) {
+            foreach ($request->file('documents') as $file) {
+                $safeName = time() . '_' . Str::random(8) . '.' . $file->getClientOriginalExtension();
+                $file->move($storageDir, $safeName);
+                $docs[] = [
+                    'path' => $storageDir . DIRECTORY_SEPARATOR . $safeName,
+                    'url' => asset('storage/whatsapp_broadcasts/' . $safeName),
+                    'name' => $file->getClientOriginalName(),
+                    'mimetype' => $file->getClientMimeType(),
+                    'caption' => null,
+                ];
+            }
+        }
+        $attachments['documents'] = $docs;
+
+        if ($request->has('urls')) {
+            $decodedUrls = json_decode((string) $request->input('urls'), true);
+            $attachments['urls'] = is_array($decodedUrls) ? $decodedUrls : [];
+        }
+
+        if ($campaign) {
+            $campaign->title = trim((string) $request->input('title'));
+            $campaign->message = trim((string) $request->input('message'));
+            $campaign->attachments = $attachments;
+            $campaign->save();
+            $campaign = $this->syncFestiveCampaignRecipients($campaign, $source);
+        } else {
+            $recipients = $this->buildFestiveRecipientsList($source);
+            $admin = auth('admin')->user();
+            $campaign = WhatsAppScheduledBroadcast::create([
+                'title' => trim((string) $request->input('title')),
+                'audience' => 'festive_manual',
+                'message' => trim((string) $request->input('message')),
+                'attachments' => $attachments,
+                'recipients_data' => $recipients,
+                'status' => 'manual_campaign',
+                'total_recipients' => count($recipients),
+                'sent_count' => 0,
+                'failed_count' => 0,
+                'created_by' => $admin?->id,
+            ]);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Festive campaign saved successfully.',
+            'campaign' => $campaign,
+            'redirect' => route('admin.whatsapp.festive.index', ['campaign' => $campaign->id]),
+        ]);
+    }
+
+    /**
+     * Dispatch the festive invite + attachments to a SINGLE clicked member
+     */
+    public function sendFestiveMember(Request $request, $id)
+    {
+        $campaign = WhatsAppScheduledBroadcast::where('audience', 'festive_manual')->findOrFail($id);
+
+        $request->validate([
+            'index' => 'required|integer|min:0',
+            'custom_message' => 'nullable|string|max:4000',
+        ]);
+
+        $idx = (int) $request->input('index');
+        $recipients = $campaign->recipients_data ?: [];
+        if (!isset($recipients[$idx])) {
+            return response()->json(['success' => false, 'message' => 'Member row not found in campaign.'], 404);
+        }
+
+        $r = $recipients[$idx];
+        $phone = $r['phone'] ?? '';
+        $name = $r['name'] ?? 'Community Member';
+        $membershipId = $r['membership_id'] ?? null;
+        $messageToSend = trim((string) $request->input('custom_message')) !== ''
+            ? trim((string) $request->input('custom_message'))
+            : $campaign->message;
+
+        $res = OpenWaService::dispatchBroadcastBundle(
+            $phone,
+            $name,
+            $messageToSend,
+            $campaign->attachments ?: [],
+            $membershipId
+        );
+
+        $isOk = is_array($res) && !empty($res['success']);
+        $msgId = is_array($res) ? ($res['message_id'] ?? null) : null;
+        $msgIds = is_array($res) && !empty($res['message_ids']) ? $res['message_ids'] : ($msgId ? [$msgId] : []);
+        $admin = auth('admin')->user();
+
+        if ($isOk) {
+            // Append any previously sent IDs so all-time revocation covers everything sent to this member
+            $prevIds = is_array($r['message_ids'] ?? null) ? $r['message_ids'] : [];
+            $mergedIds = array_values(array_unique(array_merge($prevIds, $msgIds)));
+
+            $recipients[$idx]['status'] = 'sent';
+            $recipients[$idx]['message_id'] = $msgId;
+            $recipients[$idx]['message_ids'] = $mergedIds;
+            $recipients[$idx]['sent_at'] = Carbon::now()->toDateTimeString();
+            $recipients[$idx]['sent_by'] = $admin?->username ?? 'Admin';
+            $recipients[$idx]['error'] = null;
+        } else {
+            $recipients[$idx]['status'] = 'failed';
+            $recipients[$idx]['error'] = is_array($res) ? ($res['error'] ?? 'Delivery failed') : 'Delivery failed';
+        }
+
+        $counts = $this->recalculateFestiveCounts($recipients);
+        $campaign->recipients_data = $recipients;
+        $campaign->sent_count = $counts['sent'];
+        $campaign->failed_count = $counts['failed'];
+        $campaign->total_recipients = count($recipients);
+        if (!$campaign->executed_at && $isOk) {
+            $campaign->executed_at = Carbon::now();
+        }
+        $campaign->save();
+
+        return response()->json([
+            'success' => $isOk,
+            'recipient' => $recipients[$idx],
+            'counts' => $counts,
+            'message' => $isOk
+                ? "Festive invite dispatched to {$name} (" . count($msgIds) . " item(s) tracked for revocation)."
+                : ('Failed: ' . ($recipients[$idx]['error'] ?? 'Unknown error')),
+        ], $isOk ? 200 : 422);
+    }
+
+    /**
+     * Revoke all sent messages + attachments for ONE member in a festive campaign
+     */
+    public function revokeFestiveMember(Request $request, $id)
+    {
+        $campaign = WhatsAppScheduledBroadcast::where('audience', 'festive_manual')->findOrFail($id);
+        $request->validate(['index' => 'required|integer|min:0']);
+        $idx = (int) $request->input('index');
+
+        $recipients = $campaign->recipients_data ?: [];
+        if (!isset($recipients[$idx])) {
+            return response()->json(['success' => false, 'message' => 'Member row not found.'], 404);
+        }
+
+        $r = $recipients[$idx];
+        $phone = $r['phone'] ?? null;
+        $ids = !empty($r['message_ids']) && is_array($r['message_ids'])
+            ? $r['message_ids']
+            : (!empty($r['message_id']) ? [$r['message_id']] : []);
+
+        if (!$phone || empty($ids)) {
+            return response()->json(['success' => false, 'message' => 'No sent WhatsApp Message IDs found to revoke for this member.'], 422);
+        }
+
+        $items = array_map(fn($mid) => ['to' => $phone, 'messageId' => $mid], $ids);
+        $res = OpenWaService::revokeMessagesBulk($items);
+
+        if (!empty($res['success'])) {
+            $recipients[$idx]['status'] = 'revoked';
+            $recipients[$idx]['revoked_at'] = Carbon::now()->toDateTimeString();
+            $recipients[$idx]['message_id'] = null;
+            $recipients[$idx]['message_ids'] = [];
+
+            $counts = $this->recalculateFestiveCounts($recipients);
+            $campaign->recipients_data = $recipients;
+            $campaign->sent_count = $counts['sent'];
+            $campaign->failed_count = $counts['failed'];
+            $campaign->save();
+
+            return response()->json([
+                'success' => true,
+                'recipient' => $recipients[$idx],
+                'counts' => $counts,
+                'message' => "Revoked " . count($items) . " message/attachment(s) for {$r['name']} on WhatsApp.",
+            ]);
+        }
+
+        return response()->json([
+            'success' => false,
+            'message' => $res['message'] ?? 'Failed to revoke message(s) on WhatsApp daemon.',
+        ], 500);
+    }
+
+    /**
+     * Revoke ALL sent messages + attachments across ALL members in a festive campaign at any time
+     */
+    public function revokeFestiveAll(Request $request, $id)
+    {
+        $campaign = WhatsAppScheduledBroadcast::where('audience', 'festive_manual')->findOrFail($id);
+        $recipients = $campaign->recipients_data ?: [];
+
+        $itemsToRevoke = [];
+        $indicesToRevoke = [];
+        foreach ($recipients as $idx => $r) {
+            if (($r['status'] ?? '') === 'sent' && !empty($r['phone'])) {
+                $ids = !empty($r['message_ids']) && is_array($r['message_ids'])
+                    ? $r['message_ids']
+                    : (!empty($r['message_id']) ? [$r['message_id']] : []);
+                if (!empty($ids)) {
+                    foreach ($ids as $mid) {
+                        $itemsToRevoke[] = ['to' => $r['phone'], 'messageId' => $mid];
+                    }
+                    $indicesToRevoke[] = $idx;
+                }
+            }
+        }
+
+        if (empty($itemsToRevoke)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No active sent messages or attachments were found to revoke in this campaign.'
+            ], 422);
+        }
+
+        $res = OpenWaService::revokeMessagesBulk($itemsToRevoke);
+        if (empty($res['success'])) {
+            return response()->json([
+                'success' => false,
+                'message' => $res['message'] ?? 'Bulk revocation request failed on WhatsApp daemon.'
+            ], 500);
+        }
+
+        $now = Carbon::now()->toDateTimeString();
+        foreach ($indicesToRevoke as $idx) {
+            $recipients[$idx]['status'] = 'revoked';
+            $recipients[$idx]['revoked_at'] = $now;
+            $recipients[$idx]['message_id'] = null;
+            $recipients[$idx]['message_ids'] = [];
+        }
+
+        $counts = $this->recalculateFestiveCounts($recipients);
+        $campaign->recipients_data = $recipients;
+        $campaign->sent_count = $counts['sent'];
+        $campaign->failed_count = $counts['failed'];
+        $campaign->save();
+
+        return response()->json([
+            'success' => true,
+            'revoked_recipients' => count($indicesToRevoke),
+            'revoked_items' => count($itemsToRevoke),
+            'counts' => $counts,
+            'message' => "Revoked " . count($itemsToRevoke) . " message/attachment(s) across " . count($indicesToRevoke) . " member(s).",
+        ]);
+    }
+
+    /**
+     * Delete a festive campaign record
+     */
+    public function deleteFestiveCampaign($id)
+    {
+        $campaign = WhatsAppScheduledBroadcast::where('audience', 'festive_manual')->findOrFail($id);
+        $campaign->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => "Festive campaign #{$id} deleted."
+        ]);
+    }
+
+    /**
+     * Build deduplicated recipient directory for a festive campaign source
+     */
+    private function buildFestiveRecipientsList(string $source = 'members'): array
+    {
+        $rawList = [];
+        if ($source === 'attendees') {
+            $bookings = \App\Models\EventBooking::where('booking_status', 'approved')
+                ->whereNotNull('phone')
+                ->orderBy('full_name')
+                ->get();
+            foreach ($bookings as $b) {
+                $rawList[] = [
+                    'member_id' => null,
+                    'membership_id' => $b->membership_no ?: 'ATTENDEE',
+                    'name' => trim((string) $b->full_name) ?: 'Community Member',
+                    'phone' => $b->phone,
+                ];
+            }
+        } elseif ($source === 'students') {
+            $students = \App\Models\StudentRequest::whereNotNull('phone')->orderBy('id', 'desc')->get();
+            foreach ($students as $s) {
+                $rawList[] = [
+                    'member_id' => null,
+                    'membership_id' => 'STUDENT-' . $s->id,
+                    'name' => trim((string) ($s->full_name ?? '')) ?: 'Community Member',
+                    'phone' => $s->phone,
+                ];
+            }
+        } elseif ($source === 'executives') {
+            $raw = OpenWaService::getSetting('whatsapp_favorite_executives', '[]');
+            $list = json_decode($raw, true) ?: [];
+            foreach ($list as $item) {
+                if (!empty($item['phone'])) {
+                    $rawList[] = [
+                        'member_id' => null,
+                        'membership_id' => $item['role'] ?? 'EXEC',
+                        'name' => trim((string) ($item['name'] ?? '')) ?: 'Executive Member',
+                        'phone' => $item['phone'],
+                    ];
+                }
+            }
+        } else {
+            $members = \App\Models\Member::where('status', 'active')
+                ->whereNotNull('mobile_number')
+                ->orderBy('id', 'asc')
+                ->get();
+            foreach ($members as $m) {
+                $rawList[] = [
+                    'member_id' => $m->id,
+                    'membership_id' => $m->membership_id_assigned ?: ($m->prev_membership_no ?: ('PMCC-' . $m->id)),
+                    'name' => trim((string) $m->full_name) ?: 'Community Member',
+                    'phone' => $m->mobile_number,
+                ];
+            }
+        }
+
+        $seen = [];
+        $deduped = [];
+        foreach ($rawList as $r) {
+            $clean = OpenWaService::formatPhone($r['phone']);
+            if ($clean && !isset($seen[$clean])) {
+                $seen[$clean] = true;
+                $deduped[] = [
+                    'member_id' => $r['member_id'],
+                    'membership_id' => $r['membership_id'],
+                    'name' => $r['name'],
+                    'phone' => $r['phone'],
+                    'display_phone' => OpenWaService::formatPhoneDisplay($r['phone']),
+                    'status' => 'pending',
+                    'message_id' => null,
+                    'message_ids' => [],
+                    'sent_at' => null,
+                    'revoked_at' => null,
+                    'sent_by' => null,
+                    'error' => null,
+                ];
+            }
+        }
+
+        return $deduped;
+    }
+
+    /**
+     * Sync any newly added members into an existing festive campaign while preserving sent/revoked statuses
+     */
+    private function syncFestiveCampaignRecipients(WhatsAppScheduledBroadcast $campaign, string $source): WhatsAppScheduledBroadcast
+    {
+        $existing = $campaign->recipients_data ?: [];
+        $byPhone = [];
+        foreach ($existing as $r) {
+            $clean = OpenWaService::formatPhone($r['phone'] ?? '');
+            if ($clean) {
+                $byPhone[$clean] = $r;
+            }
+        }
+
+        $fresh = $this->buildFestiveRecipientsList($source);
+        $added = 0;
+        foreach ($fresh as $item) {
+            $clean = OpenWaService::formatPhone($item['phone']);
+            if ($clean && !isset($byPhone[$clean])) {
+                $existing[] = $item;
+                $byPhone[$clean] = $item;
+                $added++;
+            }
+        }
+
+        if ($added > 0) {
+            $campaign->recipients_data = $existing;
+            $campaign->total_recipients = count($existing);
+            $campaign->save();
+        }
+
+        return $campaign;
+    }
+
+    /**
+     * Calculate Sent / Pending / Failed / Revoked summary counters
+     */
+    private function recalculateFestiveCounts(array $recipients): array
+    {
+        $sent = 0;
+        $failed = 0;
+        $revoked = 0;
+        $pending = 0;
+
+        foreach ($recipients as $r) {
+            $st = $r['status'] ?? 'pending';
+            if ($st === 'sent') $sent++;
+            elseif ($st === 'failed') $failed++;
+            elseif ($st === 'revoked') $revoked++;
+            else $pending++;
+        }
+
+        return [
+            'total' => count($recipients),
+            'sent' => $sent,
+            'failed' => $failed,
+            'revoked' => $revoked,
+            'pending' => $pending,
+        ];
     }
 }

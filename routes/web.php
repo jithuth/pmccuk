@@ -578,6 +578,14 @@ Route::prefix('admin')->name('admin.')->group(function () {
                 Route::post('/templates/{id}/clone', [WhatsAppController::class, 'cloneTemplate'])->name('templates.clone');
                 Route::post('/templates/preview', [WhatsAppController::class, 'previewTemplate'])->name('templates.preview');
 
+                // WhatsApp Festive & Celebration Individual Click-to-Send Console
+                Route::get('/festive-invites', [WhatsAppController::class, 'festiveInvites'])->name('festive.index');
+                Route::post('/festive-invites/campaign', [WhatsAppController::class, 'saveFestiveCampaign'])->name('festive.save');
+                Route::post('/festive-invites/{id}/send-member', [WhatsAppController::class, 'sendFestiveMember'])->name('festive.send-one');
+                Route::post('/festive-invites/{id}/revoke-member', [WhatsAppController::class, 'revokeFestiveMember'])->name('festive.revoke-one');
+                Route::post('/festive-invites/{id}/revoke-all', [WhatsAppController::class, 'revokeFestiveAll'])->name('festive.revoke-all');
+                Route::delete('/festive-invites/{id}', [WhatsAppController::class, 'deleteFestiveCampaign'])->name('festive.delete');
+
                 Route::post('/logout', [WhatsAppController::class, 'logout'])->name('logout');
                 Route::post('/revoke', [WhatsAppController::class, 'revoke'])->name('revoke');
                 Route::get('/logs', [WhatsAppController::class, 'logs'])->name('logs');
